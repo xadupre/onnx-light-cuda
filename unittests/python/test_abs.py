@@ -14,6 +14,11 @@ from onnx_light.onnx_py._onnxpykernels import runtime
 
 import onnx_light_cuda as olc
 
+try:
+    import torch
+except ImportError:
+    torch = None
+
 _ONNX_TYPES = {
     np.float32: "float",
     np.float64: "double",
@@ -87,6 +92,32 @@ class TestAbs(ExtTestCase):
         context = olc.make_runtime_context()
         x = np.arange(-6, 6, dtype=np.int64).reshape((3, 4))
         self.assertEqualArray(x, olc.to_host(olc.to_device(context, x)))
+
+    def test_device_output_feeds_another_context(self):
+        x = np.array([-2.0, 0.5, -1.0], dtype=np.float32)
+        first = olc.make_runtime_context()
+        first.put("x", olc.to_device(first, x, "x"), "input")
+        runtime.RuntimeSession(_abs_model(np.float32)).run(first)
+        second = olc.make_runtime_context()
+        second.put("x", first.get("y"), "input")
+        runtime.RuntimeSession(_abs_model(np.float32)).run(second)
+        self.assertEqual(second.get("y").device, "GPU0")
+        self.assertEqualArray(np.abs(x), olc.to_host(second.get("y")))
+
+
+@unittest.skipIf(torch is None or not torch.cuda.is_available(), "PyTorch with CUDA missing.")
+@unittest.skipIf(olc.device_count() == 0, "No CUDA device available.")
+class TestAbsTorch(ExtTestCase):
+    def test_torch_tensors_in_and_out_without_copy(self):
+        x = torch.tensor([-1.5, 2.0, -3.25, 0.0], device="cuda:0")
+        context = olc.make_runtime_context()
+        context.put("x", runtime.Tensor.from_dlpack(x, "x"), "input")
+        runtime.RuntimeSession(_abs_model(np.float32)).run(context)
+        self.assertEqual(context.get("x").device, "GPU0")
+        y = torch.from_dlpack(context.get("y"))
+        self.assertEqual(y.device, x.device)
+        self.assertEqual(torch.from_dlpack(context.get("x")).data_ptr(), x.data_ptr())
+        torch.testing.assert_close(y, x.abs())
 
 
 if __name__ == "__main__":

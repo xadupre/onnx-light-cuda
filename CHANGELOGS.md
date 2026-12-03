@@ -18,3 +18,5 @@ All notable changes to this project are documented in this file. The format is b
 - Sphinx documentation (Python API, C++ API through Doxygen/Breathe, gallery).
 - GitHub workflows: CI, clang-format, style, typing, ASan+UBSan, pixi, docs,
   release wheels (cibuildwheel) and standalone C++ archives; dependabot.
+- Examples with PyTorch CUDA tensors and onnx-light device tensors as model inputs
+  and outputs, without host copies.

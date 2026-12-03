@@ -58,7 +58,9 @@ print(olc.to_host(context.get("y")))  # [1. 2. 3.]
 ```
 
 Device tensors implement DLPack, so `torch.from_dlpack(context.get("y"))` exposes
-the output to PyTorch without a copy.
+the output to PyTorch without a copy, and `runtime.Tensor.from_dlpack(x)` wraps a
+PyTorch CUDA tensor `x` as an input without a copy. A device output can also feed
+another context directly. See the examples in `docs/examples`.
 
 Registration functions:
 
