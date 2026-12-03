@@ -1,4 +1,14 @@
+<p align="center">
+  <img src="docs/_static/logo.svg" alt="onnx-light-cuda logo" width="116" height="80">
+</p>
+
 # onnx-light-cuda
+
+[![ci-core](https://github.com/xadupre/onnx-light-cuda/actions/workflows/ci_core.yml/badge.svg)](https://github.com/xadupre/onnx-light-cuda/actions/workflows/ci_core.yml)
+[![Style](https://github.com/xadupre/onnx-light-cuda/actions/workflows/style.yml/badge.svg)](https://github.com/xadupre/onnx-light-cuda/actions/workflows/style.yml)
+[![Typing](https://github.com/xadupre/onnx-light-cuda/actions/workflows/typing.yml/badge.svg)](https://github.com/xadupre/onnx-light-cuda/actions/workflows/typing.yml)
+[![clang-format](https://github.com/xadupre/onnx-light-cuda/actions/workflows/clang_format.yml/badge.svg)](https://github.com/xadupre/onnx-light-cuda/actions/workflows/clang_format.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 CUDA kernels for [onnx-light](https://github.com/xadupre/onnx-light), the GPU
 counterpart of [onnx-light-cpu](https://github.com/xadupre/onnx-light-cpu).

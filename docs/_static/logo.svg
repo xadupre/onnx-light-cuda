@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 116 80" width="116" height="80">
+  <!-- Background rounded rect -->
+  <rect width="116" height="80" rx="10" ry="10" fill="#1a1a2e"/>
+
+  <!-- GPU board with bracket and PCIe connector -->
+  <rect x="6" y="12" width="5" height="56" rx="1" fill="#4a9eff"/>
+  <rect x="11" y="14" width="98" height="46" rx="5" ry="5" fill="#76b900"/>
+  <g fill="#f5a623">
+    <rect x="30" y="60" width="8" height="7" rx="1"/>
+    <rect x="41" y="60" width="8" height="7" rx="1"/>
+    <rect x="52" y="60" width="8" height="7" rx="1"/>
+    <rect x="63" y="60" width="8" height="7" rx="1"/>
+    <rect x="74" y="60" width="8" height="7" rx="1"/>
+  </g>
+
+  <!-- Die with a grid of CUDA cores -->
+  <rect x="18" y="19" width="54" height="36" rx="3" ry="3" fill="#f2f7e8"/>
+  <g fill="#2f5a00">
+    <rect x="22" y="23" width="9" height="7" rx="1"/>
+    <rect x="34" y="23" width="9" height="7" rx="1"/>
+    <rect x="46" y="23" width="9" height="7" rx="1"/>
+    <rect x="58" y="23" width="9" height="7" rx="1"/>
+    <rect x="22" y="33" width="9" height="7" rx="1"/>
+    <rect x="34" y="33" width="9" height="7" rx="1"/>
+    <rect x="46" y="33" width="9" height="7" rx="1"/>
+    <rect x="58" y="33" width="9" height="7" rx="1"/>
+    <rect x="22" y="43" width="9" height="7" rx="1"/>
+    <rect x="34" y="43" width="9" height="7" rx="1"/>
+    <rect x="46" y="43" width="9" height="7" rx="1"/>
+    <rect x="58" y="43" width="9" height="7" rx="1"/>
+  </g>
+
+  <!-- Fan -->
+  <circle cx="90" cy="37" r="14" fill="#1a1a2e"/>
+  <g fill="#4a9eff">
+    <path d="M90 37 L90 25 A12 12 0 0 1 100 31 Z"/>
+    <path d="M90 37 L101 43 A12 12 0 0 1 91 49 Z"/>
+    <path d="M90 37 L79 43 A12 12 0 0 1 80 31 Z"/>
+  </g>
+  <circle cx="90" cy="37" r="3" fill="#f2f7e8"/>
+</svg>
