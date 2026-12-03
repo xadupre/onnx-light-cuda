@@ -1,0 +1,26 @@
+# Doxygen configuration for onnx-light-cuda.
+#
+# Only XML is produced; Breathe renders it inside Sphinx (see conf.py, which
+# runs doxygen from the docs directory).
+
+PROJECT_NAME           = "onnx-light-cuda"
+OUTPUT_DIRECTORY       = _doxygen
+GENERATE_HTML          = NO
+GENERATE_LATEX         = NO
+GENERATE_XML           = YES
+XML_OUTPUT             = xml
+
+INPUT                  = ../onnx_light_cuda ../ml_cuda_compute/include
+FILE_PATTERNS          = *.h
+RECURSIVE              = YES
+
+ENABLE_PREPROCESSING   = YES
+MACRO_EXPANSION        = YES
+EXPAND_ONLY_PREDEF     = YES
+PREDEFINED             = ONNX_LIGHT_NAMESPACE=onnx_light ML_CUDA_COMPUTE_HOST_DEVICE=
+
+EXTRACT_ALL            = YES
+JAVADOC_AUTOBRIEF      = YES
+QUIET                  = YES
+WARN_IF_UNDOCUMENTED   = NO
+WARNINGS               = YES

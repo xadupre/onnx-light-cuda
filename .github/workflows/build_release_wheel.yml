@@ -1,0 +1,95 @@
+name: Build Release Wheels
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Git tag or ref to build (defaults to the branch the workflow is run from)."
+        required: false
+        type: string
+  push:
+    tags:
+      - "*"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Linux only: CUDA is not available on macOS and Windows wheels are not built
+# yet. The CUDA runtime is linked statically, so wheels only need the driver.
+# The smoke test runs without a GPU and checks registration and imports.
+jobs:
+  build_wheels_linux:
+    name: wheels (linux, ${{ matrix.arch }})
+    runs-on: ${{ matrix.runs-on }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runs-on: ubuntu-latest
+            cuda_repo: x86_64
+          - arch: aarch64
+            runs-on: ubuntu-24.04-arm
+            cuda_repo: sbsa
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Build wheels
+        uses: pypa/cibuildwheel@v4.3.5
+        env:
+          CIBW_BUILD: "cp312-* cp313-* cp314-*"
+          CIBW_SKIP: "*-musllinux_*"
+          CIBW_ARCHS: ${{ matrix.arch }}
+          CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
+          CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
+          CIBW_BUILD_FRONTEND: "pip; args: --no-build-isolation"
+          CIBW_BEFORE_ALL: >-
+            dnf install -y dnf-plugins-core &&
+            dnf config-manager --add-repo
+            https://developer.download.nvidia.com/compute/cuda/repos/rhel8/${{ matrix.cuda_repo }}/cuda-rhel8.repo &&
+            dnf install -y cuda-nvcc-13-0 cuda-cudart-devel-13-0 &&
+            python3 {project}/tools/onnx_light_release.py clone {project}/../onnx-light
+          CIBW_BEFORE_BUILD: >-
+            python -m pip install "cmake>=4" scikit-build-core nanobind==3.1.0 &&
+            python {project}/tools/onnx_light_release.py install
+          CIBW_BEFORE_TEST: python {project}/tools/onnx_light_release.py install
+          CIBW_TEST_COMMAND: python {project}/unittests/python/wheel_registration_smoke.py
+          CIBW_REPAIR_WHEEL_COMMAND_LINUX: >-
+            auditwheel repair
+            --exclude liblib_onnx_core.so --exclude liblib_onnx_proto.so
+            --exclude liblib_onnx_threads.so --exclude libcuda.so.1
+            -w {dest_dir} {wheel}
+          CIBW_ENVIRONMENT: >
+            PATH=/usr/local/cuda-13.0/bin:$PATH
+            CMAKE_BUILD_PARALLEL_LEVEL=$(nproc)
+            CMAKE_ARGS="-DONNX_LIGHT_CUDA_RELEASE_WHEEL=ON -DONNX_LIGHT_CUDA_PYTHON_STABLE_ABI=OFF"
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: wheels-linux-${{ matrix.arch }}
+          path: ./wheelhouse/*.whl
+      - name: Attach wheels to GitHub Release
+        if: github.ref_type == 'tag' || inputs.tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag="${INPUT_TAG}"
+          if [ -z "${tag}" ]; then
+            tag="${GITHUB_REF_NAME}"
+          fi
+          tag="${tag#refs/tags/}"
+          if ! gh release view "${tag}" >/dev/null 2>&1; then
+            gh release create "${tag}" --verify-tag --title "${tag}" --notes "" >/dev/null 2>&1 || \
+              gh release view "${tag}" >/dev/null 2>&1
+          fi
+          gh release upload "${tag}" ./wheelhouse/*.whl --clobber

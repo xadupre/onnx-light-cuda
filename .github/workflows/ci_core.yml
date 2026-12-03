@@ -1,0 +1,56 @@
+name: ci-core
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# GitHub-hosted runners have no GPU: this job validates that everything builds
+# against onnx-light main and runs the tests that do not need a device. Tests
+# requiring a GPU skip themselves when no CUDA device is visible.
+jobs:
+  build_and_test:
+    name: onnx-light main (ubuntu-24.04, CUDA 13.0)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Set parallel build level
+        run: echo "CMAKE_BUILD_PARALLEL_LEVEL=$(nproc)" >> "$GITHUB_ENV"
+
+      - name: Install the CUDA toolkit
+        uses: ./.github/actions/setup-cuda
+
+      - name: Build and install onnx-light from source
+        uses: ./.github/actions/setup-onnx-light
+
+      - name: Build extension and run C++ tests via setup.py
+        env:
+          SCCACHE_GHA_ENABLED: "true"
+          CMAKE_ARGS: >-
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache
+            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+            -DCMAKE_CUDA_COMPILER_LAUNCHER=sccache
+            -DCMAKE_CUDA_ARCHITECTURES=75
+        run: python setup.py build_ext --inplace --cpp-tests --onnx-light-source
+
+      - name: Run Python tests
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: python -m pytest unittests

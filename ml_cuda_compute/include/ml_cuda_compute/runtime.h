@@ -1,0 +1,49 @@
+// Copyright (c) ONNX Project Contributors
+//
+// SPDX-License-Identifier: Apache-2.0
+
+#pragma once
+
+#include <cstddef>
+
+namespace ml_cuda_compute {
+
+/// Opaque CUDA stream handle (``cudaStream_t``). ``nullptr`` selects the
+/// legacy default stream, which orders work with every other blocking stream.
+using Stream = void *;
+
+/// Direction of a :cpp:func:`Copy`.
+enum class CopyKind {
+  kHostToDevice,
+  kDeviceToHost,
+  kDeviceToDevice,
+};
+
+/// Returns the number of visible CUDA devices, or ``0`` when no driver or
+/// device is available. Never throws.
+int DeviceCount() noexcept;
+
+/// Selects the current CUDA device of the calling thread.
+/// @throws std::runtime_error on failure.
+void SetDevice(int device_index);
+
+/// Allocates ``bytes`` bytes on ``device_index``. Zero-byte requests return
+/// ``nullptr`` without calling the driver.
+/// @throws std::runtime_error on failure.
+void *Allocate(int device_index, std::size_t bytes);
+
+/// Releases memory returned by :cpp:func:`Allocate`. Errors are reported on
+/// ``stderr`` because this is called from destructors.
+void Free(int device_index, void *data) noexcept;
+
+/// Copies ``bytes`` bytes synchronously with respect to the host.
+/// @throws std::runtime_error on failure.
+void Copy(int device_index, void *destination, const void *source, std::size_t bytes,
+          CopyKind kind);
+
+/// Blocks until every operation queued on ``device_index`` completes and
+/// reports any asynchronous kernel failure.
+/// @throws std::runtime_error on failure.
+void Synchronize(int device_index);
+
+} // namespace ml_cuda_compute

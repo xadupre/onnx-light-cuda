@@ -1,0 +1,43 @@
+# Copyright (c) ONNX Project Contributors
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Device helper tests that run without a GPU: nothing below allocates device memory."""
+
+import unittest
+
+import numpy as np
+from onnx_light.ext_test_case import ExtTestCase
+from onnx_light.onnx_py._onnxpykernels import runtime
+
+import onnx_light_cuda as olc
+
+
+class TestDeviceHelpers(ExtTestCase):
+    def test_device_count(self):
+        self.assertGreaterEqual(olc.device_count(), 0)
+
+    def test_arena_device(self):
+        self.assertEqual(olc.CudaArena(1).device, "GPU1")
+        self.assertEqual(olc.CudaArena().total_allocated_size, 0)
+
+    def test_make_runtime_context_registers_kernels(self):
+        context = olc.make_runtime_context(register=False)
+        self.assertEqual(olc.register_kernels_for_session(context), 1)
+        self.assertFalse(olc.register_kernel_for_session(context, "", "Abs", replace=False))
+        self.assertTrue(olc.register_kernel_for_session(context, "ai.onnx", "Abs"))
+
+    def test_to_device_requires_gpu_context(self):
+        context = runtime.RuntimeContext(runtime.KernelContext(runtime.default_opset(18)))
+        with self.assertRaises(ValueError):
+            olc.to_device(context, np.array([-1.0], dtype=np.float32))
+
+    def test_to_host_requires_device_tensor(self):
+        x = np.array([-1.0], dtype=np.float32)
+        tensor = runtime.tensor_from_numpy("x", 1, [1], x.view(np.uint8), copy=True)
+        with self.assertRaises(ValueError):
+            olc.to_host(tensor)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

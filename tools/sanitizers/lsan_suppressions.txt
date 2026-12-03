@@ -1,0 +1,4 @@
+# Allocations owned by the NVIDIA driver and the static CUDA runtime.
+leak:libcuda.so
+leak:libcudart_static
+leak:cuDriverGetVersion

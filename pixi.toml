@@ -1,0 +1,57 @@
+[workspace]
+name = "onnx-light-cuda"
+description = "CUDA kernels for onnx-light"
+channels = ["conda-forge"]
+platforms = ["linux-64", "linux-aarch64"]
+
+[dependencies]
+python = ">=3.12"
+numpy = ">=2.1"
+cmake = ">=4"
+ninja = "*"
+cxx-compiler = "*"
+cuda-version = "13.0.*"
+cuda-nvcc = "*"
+cuda-cudart-dev = "*"
+cuda-cudart-static = "*"
+scikit-build-core = ">=0.8"
+nanobind = ">=3.0"
+setuptools = "*"
+git = "*"
+pip = "*"
+
+[feature.dev.dependencies]
+ml_dtypes = "*"
+pytest = ">=7"
+pytest-cov = "*"
+
+[feature.dev.pypi-dependencies]
+black = "==26.10.1"
+clang-format = "==22.1.8"
+mypy = "==2.4.1"
+pyrefly = "==1.5.0"
+ruff = "==0.17.6"
+
+[feature.docs.dependencies]
+breathe = "*"
+doxygen = "*"
+ml_dtypes = "*"
+myst-parser = "*"
+pydata-sphinx-theme = "*"
+sphinx = ">=7"
+sphinx-copybutton = "*"
+sphinx-gallery = "*"
+
+[tasks]
+# onnx-light is not packaged on conda-forge: build main from source.
+onnx-light = "test -d build/onnx-light || git clone --depth 1 --branch main https://github.com/xadupre/onnx-light.git build/onnx-light; pip install --no-build-isolation -C wheel.py-api=cp312 build/onnx-light"
+build = { cmd = "python setup.py build_ext --inplace --cpp-tests --onnx-light-source", depends-on = ["onnx-light"] }
+test = { cmd = "pytest --durations=10 unittests", depends-on = ["build"], env = { PYTHONPATH = "$PIXI_PROJECT_ROOT" } }
+lint = "ruff check . && ruff format --check . && black --check ."
+typing = "mypy onnx_light_cuda && pyrefly check"
+build-doc = { cmd = "sphinx-build -W -b html docs dist/html", depends-on = ["build"], env = { PYTHONPATH = "$PIXI_PROJECT_ROOT" } }
+
+[environments]
+default = { solve-group = "default" }
+dev = { features = ["dev"], solve-group = "default" }
+docs = { features = ["docs"], solve-group = "default" }

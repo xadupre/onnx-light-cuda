@@ -1,0 +1,12 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+find_dependency(CUDAToolkit)
+if(@ONNX_LIGHT_CUDA_WITH_ONNX_LIGHT@)
+  find_dependency(onnx_light @ONNX_LIGHT_CUDA_ONNX_LIGHT_MIN_VERSION@ CONFIG)
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/onnx_light_cudaTargets.cmake")
+
+check_required_components(onnx_light_cuda)

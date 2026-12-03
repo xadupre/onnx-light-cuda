@@ -1,0 +1,98 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[codz]
+*$py.class
+
+# C extensions
+*.so
+*.dll
+*.bin
+*.tmp
+*.png
+*.xlsx
+
+# Distribution / packaging
+.Python
+build/
+build-*/
+build_*/
+bin/
+cache_dir/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+include/
+!ml_cuda_compute/include/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Unit test / coverage reports
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.py.cover
+.hypothesis/
+.pytest_cache/
+cover/
+
+# Sphinx documentation
+docs/_build/
+docs/_doxygen/
+docs/auto_examples/
+docs/kernels_generated/
+docs/api/cpp/kernels.rst
+docs/api/cpp/custom_operators.rst
+docs/sg_execution_times.rst
+docs/examples/**/*.png
+
+# mypy
+.mypy_cache/
+
+# Ruff
+.ruff_cache/
+
+# CMake build artifacts
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+*.o
+
+# Installed artifacts from `setup.py build_ext --inplace`
+/include/gmock/
+/include/gtest/
+/lib/
+
+# scikit-build
+_skbuild/
+
+# Pixi
+.pixi/
+
+# Visual Studio Code
+.vscode/
+
+# Test artifacts
+/.moe-validation/
+dump_test/
+temp_*
+gmon.out
+
+# IDE
+.idea/

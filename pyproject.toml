@@ -1,0 +1,75 @@
+[build-system]
+requires = ["scikit-build-core>=0.8", "nanobind>=3.0"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "onnx-light-cuda"
+version = "0.1.0"
+description = "CUDA kernels (Abs) for onnx-light"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2.1",
+    "onnx-light>=0.2.8",
+]
+
+[project.optional-dependencies]
+dev = [
+    "black==26.10.1",
+    "clang-format==22.1.8",
+    "ml_dtypes",
+    "mypy==2.4.1",
+    "pyrefly==1.5.0",
+    "pytest>=7",
+    "pytest-cov",
+    "ruff==0.17.6",
+]
+docs = [
+    "breathe",
+    "ml_dtypes",
+    "myst-parser",
+    "pydata-sphinx-theme",
+    "sphinx>=7",
+    "sphinx-copybutton",
+    "sphinx-gallery",
+]
+
+[tool.scikit-build]
+cmake.version = ">=4"
+wheel.packages = ["onnx_light_cuda"]
+build-dir = "build/{wheel_tag}"
+
+[tool.scikit-build.cmake.define]
+ONNX_LIGHT_CUDA_WITH_ONNX_LIGHT = "ON"
+
+[tool.pytest.ini_options]
+testpaths = ["unittests"]
+
+[tool.mypy]
+ignore_missing_imports = true
+
+[tool.pyrefly]
+project-includes = ["onnx_light_cuda/**/*.py"]
+# onnx-light is built from source and the bindings are native extensions.
+ignore-missing-imports = ["onnx_light.*", "onnx_light_cuda.onnx_py.*"]
+
+[tool.black]
+extend-exclude = "/(build|dist)/"
+line-length = 98
+target-version = ["py312"]
+
+[tool.ruff]
+exclude = [".eggs", ".git", "build", "dist"]
+line-length = 98
+
+[tool.ruff.lint]
+select = [
+    "B", "C4", "E", "F", "G", "ISC", "LOG", "PIE", "PYI", "RUF",
+    "SIM", "SLOT", "T10", "UP", "W", "YTT",
+]
+
+[tool.ruff.lint.extend-per-file-ignores]
+"**" = ["RUF012", "RUF100", "SIM102", "SIM108", "UP006", "UP007", "UP035"]
+"unittests/**" = ["B023", "B904", "E731"]

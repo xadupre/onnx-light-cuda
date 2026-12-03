@@ -1,0 +1,80 @@
+name: docs
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Every Monday at 06:00 UTC.
+    - cron: "0 6 * * 1"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci-core-night-doc:
+    name: ci-core-night-doc
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install Doxygen
+        run: sudo apt-get update && sudo apt-get install -y doxygen
+
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Set parallel build level
+        run: echo "CMAKE_BUILD_PARALLEL_LEVEL=$(nproc)" >> "$GITHUB_ENV"
+
+      - name: Install the CUDA toolkit
+        uses: ./.github/actions/setup-cuda
+
+      - name: Build and install onnx-light from source
+        uses: ./.github/actions/setup-onnx-light
+
+      - name: Install documentation dependencies
+        run: |
+          pip install breathe ml_dtypes myst-parser pydata-sphinx-theme \
+            "sphinx>=7" sphinx-copybutton sphinx-gallery
+
+      - name: Build package
+        env:
+          SCCACHE_GHA_ENABLED: "true"
+          CMAKE_ARGS: >-
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache
+            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+            -DCMAKE_CUDA_COMPILER_LAUNCHER=sccache
+            -DCMAKE_CUDA_ARCHITECTURES=75
+        run: python setup.py build_ext --inplace --onnx-light-source
+
+      # The runner has no GPU: the example only skips the execution part.
+      # sphinx-build fails if an example raises, -W turns warnings into errors.
+      - name: Build documentation
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: sphinx-build -W -b html docs dist/html
+
+  report_failure:
+    needs: ci-core-night-doc
+    if: ${{ failure() && needs.ci-core-night-doc.result == 'failure' }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue for the failed documentation build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          DOCS_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue create \
+            --title "Documentation build failed" \
+            --body "The documentation build failed. See ${DOCS_RUN_URL} for logs."

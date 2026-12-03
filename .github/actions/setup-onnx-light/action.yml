@@ -1,0 +1,25 @@
+name: Build onnx-light from source
+description: Clones onnx-light and installs it with the stable ABI used by onnx-light-cuda.
+
+inputs:
+  ref:
+    description: onnx-light branch or tag.
+    required: false
+    default: main
+
+runs:
+  using: composite
+  steps:
+    - name: Build and install onnx-light
+      shell: bash
+      env:
+        SCCACHE_GHA_ENABLED: "true"
+      run: |
+        sccache --start-server || :
+        pip install "cmake>=4" nanobind scikit-build-core setuptools numpy pytest ml_dtypes
+        source_dir="${RUNNER_TEMP}/onnx-light"
+        git clone --depth 1 --branch "${{ inputs.ref }}" https://github.com/xadupre/onnx-light.git "${source_dir}"
+        # Matches the STABLE_ABI of _cudaregister: nanobind keeps separate
+        # type registries for ABI3 and regular CPython extensions.
+        CMAKE_ARGS="-DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache" \
+          pip install -C build.verbose=true -C wheel.py-api=cp312 "${source_dir}" -v

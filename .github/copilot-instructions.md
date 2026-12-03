@@ -1,0 +1,42 @@
+# Copilot instructions
+
+## Layout
+
+- `ml_cuda_compute/`: CUDA kernels (`.cu`) and every CUDA runtime call, with no
+  onnx-light dependency. The CUDA runtime is linked statically.
+- `onnx_light_cuda/kernels/`: onnx-light `KernelBase` wrappers registered for GPU
+  devices. These files are plain C++ and must not include CUDA headers.
+- `onnx_light_cuda/memory/`: `CudaArena` and host/device transfer helpers.
+- `onnx_light_cuda/onnx_py/_cudaregister.cc`: nanobind bindings.
+- `unittests/cc/`: GoogleTest tests; `test_onnx_light_*` link onnx-light. Tests
+  needing a GPU skip when `ml_cuda_compute::DeviceCount()` returns 0.
+- `unittests/python/`: pytest tests; GPU tests skip without a device. Keep
+  tests runnable on CPU-only runners (CI has no GPU) and avoid mocks.
+- `docs/`: Sphinx documentation, C++ API through Doxygen and Breathe;
+  `docs/examples/plot_*.py` must skip GPU work when `device_count() == 0`.
+
+## Build
+
+```bash
+python setup.py build_ext --inplace --cpp-tests --onnx-light-source
+```
+
+Add `CMAKE_ARGS="-DCMAKE_CUDA_ARCHITECTURES=native"` to compile only for the
+local GPU.
+
+## C++ formatting (clang-format)
+
+C++ and CUDA sources are formatted with `clang-format` using the repository's
+[`.clang-format`](../.clang-format) (LLVM style, 100-column limit):
+
+```bash
+find . \( -name "*.cu" -o -name "*.cc" -o -name "*.h" -o -name "*.hpp" \) \
+  | grep -v ".git" | grep -v "^./build" \
+  | xargs clang-format -i
+```
+
+## Python formatting (Ruff and Black)
+
+```bash
+ruff check . && ruff format . && black .
+```

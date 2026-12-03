@@ -1,0 +1,74 @@
+name: Build C++ Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Git tag or ref to build (defaults to the branch the workflow is run from)."
+        required: false
+        type: string
+  release:
+    types: [published]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Ships ml_cuda_compute (headers, static library with the CUDA runtime and the
+# CMake package). The onnx-light registration library is not included because
+# it must match the onnx-light build of the consumer.
+jobs:
+  build_cpp_artifacts:
+    name: cpp (${{ matrix.artifact_suffix }})
+    runs-on: ${{ matrix.runs-on }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - artifact_suffix: linux-x86_64
+            runs-on: ubuntu-24.04
+          - artifact_suffix: linux-aarch64
+            runs-on: ubuntu-24.04-arm
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Install the CUDA toolkit
+        uses: ./.github/actions/setup-cuda
+
+      - name: Configure
+        run: |
+          cmake -S . -B build/cpp \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DONNX_LIGHT_CUDA_BUILD_PYTHON=OFF \
+            -DONNX_LIGHT_CUDA_BUILD_TESTS=OFF \
+            -DCMAKE_INSTALL_PREFIX="${{ github.workspace }}/dist/onnx-light-cuda-cpp"
+
+      - name: Build
+        run: cmake --build build/cpp --config Release --parallel "$(nproc)"
+
+      - name: Install
+        run: cmake --install build/cpp --config Release
+
+      - name: Archive
+        run: |
+          cd "${{ github.workspace }}/dist"
+          tar -czf "onnx-light-cuda-cpp-${{ matrix.artifact_suffix }}.tar.gz" onnx-light-cuda-cpp/
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: cpp-${{ matrix.artifact_suffix }}
+          path: ${{ github.workspace }}/dist/onnx-light-cuda-cpp-${{ matrix.artifact_suffix }}.tar.gz
+
+      - name: Attach to GitHub Release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ github.ref_name }}" \
+            "${{ github.workspace }}/dist/onnx-light-cuda-cpp-${{ matrix.artifact_suffix }}.tar.gz"

@@ -1,0 +1,68 @@
+name: acq - asan-ubsan
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# GitHub-hosted runners have no GPU: tests needing a device skip themselves,
+# the host code paths (registration, validation, transfers) are instrumented.
+# Device code compiled by nvcc is not instrumented.
+jobs:
+  sanitizer_build_ubuntu:
+    name: asan+ubsan (ubuntu-24.04, py3.13)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Set parallel build level
+        run: echo "CMAKE_BUILD_PARALLEL_LEVEL=$(nproc)" >> "$GITHUB_ENV"
+
+      - name: Install the CUDA toolkit
+        uses: ./.github/actions/setup-cuda
+
+      - name: Build and install onnx-light from source
+        uses: ./.github/actions/setup-onnx-light
+
+      - name: Build (Debug + ASan + UBSan) and run C++ tests
+        env:
+          SCCACHE_GHA_ENABLED: "true"
+          ASAN_OPTIONS: detect_leaks=1:protect_shadow_gap=0:strict_init_order=1:check_initialization_order=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/tools/sanitizers/lsan_suppressions.txt
+          CMAKE_ARGS: >-
+            -DCMAKE_BUILD_TYPE=Debug
+            -DCMAKE_CUDA_ARCHITECTURES=75
+            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+            -DCMAKE_CUDA_COMPILER_LAUNCHER=sccache
+            "-DCMAKE_CXX_FLAGS=-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined"
+            -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined
+            -DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=address,undefined
+            -DCMAKE_MODULE_LINKER_FLAGS=-fsanitize=address,undefined
+        run: python setup.py build_ext --inplace --cpp-tests --onnx-light-source
+
+      - name: Run Python unit tests
+        env:
+          # CPython is not instrumented: leak detection reports its internals.
+          ASAN_OPTIONS: detect_leaks=0:protect_shadow_gap=0
+          UBSAN_OPTIONS: print_stacktrace=1
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          # Instrumented extensions loaded by a non-instrumented interpreter
+          # need the sanitizer runtimes preloaded.
+          export LD_PRELOAD="$(gcc -print-file-name=libasan.so):$(gcc -print-file-name=libubsan.so)"
+          python -m pytest --durations=10 unittests/python -v
