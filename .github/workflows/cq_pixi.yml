@@ -50,6 +50,13 @@ jobs:
     timeout-minutes: 62
     permissions:
       contents: read
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+      CMAKE_ARGS: >-
+        -DCMAKE_C_COMPILER_LAUNCHER=sccache
+        -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+        -DCMAKE_CUDA_COMPILER_LAUNCHER=sccache
+        -DCMAKE_CUDA_ARCHITECTURES=75
     strategy:
       fail-fast: false
       matrix:
@@ -58,6 +65,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
 
       - name: Set up pixi
         uses: prefix-dev/setup-pixi@v0.11.3
@@ -74,8 +84,6 @@ jobs:
         run: echo "CMAKE_BUILD_PARALLEL_LEVEL=$(nproc)" >> "$GITHUB_ENV"
 
       - name: Build onnx-light, the extension and run C++ tests
-        env:
-          CMAKE_ARGS: -DCMAKE_CUDA_ARCHITECTURES=75
         run: pixi run -e ${{ matrix.environment }} build
 
       - name: pip freeze

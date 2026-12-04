@@ -23,6 +23,8 @@ jobs:
     runs-on: ${{ matrix.runs-on }}
     permissions:
       contents: write
+    env:
+      SCCACHE_GHA_ENABLED: "true"
     strategy:
       fail-fast: false
       matrix:
@@ -37,6 +39,9 @@ jobs:
         with:
           ref: ${{ inputs.tag }}
 
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+
       - name: Install the CUDA toolkit
         uses: ./.github/actions/setup-cuda
 
@@ -44,6 +49,8 @@ jobs:
         run: |
           cmake -S . -B build/cpp \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
+            -DCMAKE_CUDA_COMPILER_LAUNCHER=sccache \
             -DONNX_LIGHT_CUDA_BUILD_PYTHON=OFF \
             -DONNX_LIGHT_CUDA_BUILD_TESTS=OFF \
             -DCMAKE_INSTALL_PREFIX="${{ github.workspace }}/dist/onnx-light-cuda-cpp"
