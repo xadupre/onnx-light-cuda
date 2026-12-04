@@ -1,5 +1,5 @@
 name: Set up the CUDA toolkit
-description: Installs nvcc and the CUDA runtime headers from NVIDIA's Ubuntu 24.04 repository.
+description: Installs nvcc, CUDA runtime and static cuBLAS development files.
 
 inputs:
   version:
@@ -10,7 +10,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Install nvcc and cudart
+    - name: Install nvcc, cudart and cuBLAS
       shell: bash
       run: |
         arch=$(uname -m)
@@ -20,7 +20,8 @@ runs:
         rm cuda-keyring_1.1-1_all.deb
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends \
-          "cuda-nvcc-${{ inputs.version }}" "cuda-cudart-dev-${{ inputs.version }}"
+          "cuda-nvcc-${{ inputs.version }}" "cuda-cudart-dev-${{ inputs.version }}" \
+          "libcublas-dev-${{ inputs.version }}"
         cuda_home="/usr/local/cuda-${{ inputs.version }}"
         cuda_home="${cuda_home/-/.}"
         echo "${cuda_home}/bin" >> "$GITHUB_PATH"

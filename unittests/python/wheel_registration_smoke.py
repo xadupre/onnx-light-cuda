@@ -16,10 +16,10 @@ import onnx_light_cuda as olc
 extension = find_spec("onnx_light_cuda.onnx_py._cudaregister")
 assert extension is not None and extension.origin is not None
 assert any(extension.origin.endswith(suffix) for suffix in importlib.machinery.EXTENSION_SUFFIXES)
-assert olc.registered_kernel_names() == {"Abs": "onnx_light_cuda::Abs"}
+assert olc.registered_kernel_names()["Abs"] == "onnx_light_cuda::Abs"
 
 context = olc.make_runtime_context(register=False)
-assert olc.register_kernels_for_session(context) == 1
+assert olc.register_kernels_for_session(context) == len(olc.registered_kernels())
 
 if olc.device_count() > 0:
     model = parser.parse_model(

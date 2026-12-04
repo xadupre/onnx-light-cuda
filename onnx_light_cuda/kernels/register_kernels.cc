@@ -6,6 +6,7 @@
 
 #include "onnx_light_cuda/kernels/kernel_registration.h"
 #include "onnx_light_cuda/kernels/math/abs_kernel.h"
+#include "onnx_light_cuda/kernels/transformer/transformer_kernels.h"
 
 #include "ml_cuda_compute/runtime.h"
 #include "onnx_proto/onnx_helper.h"
@@ -67,6 +68,7 @@ sym_ns::Device SessionDevice(const rt_ns::RuntimeContext &session) {
 void RegisterAllKernels(sym_ns::Device device) {
   KernelRegistrationScope scope;
   RegisterAbsKernel(device);
+  RegisterTransformerKernels(device);
 }
 
 void RegisterAllKernels() {
