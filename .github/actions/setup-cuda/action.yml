@@ -22,7 +22,8 @@ runs:
         sudo apt-get install -y --no-install-recommends \
           "cuda-nvcc-${{ inputs.version }}" "cuda-cudart-dev-${{ inputs.version }}" \
           "libcublas-dev-${{ inputs.version }}"
-        cuda_home="/usr/local/cuda-${{ inputs.version }}"
-        cuda_home="${cuda_home/-/.}"
+        version="${{ inputs.version }}"
+        cuda_home="/usr/local/cuda-${version/-/.}"
+        "${cuda_home}/bin/nvcc" --version
         echo "${cuda_home}/bin" >> "$GITHUB_PATH"
         echo "CUDA_HOME=${cuda_home}" >> "$GITHUB_ENV"
