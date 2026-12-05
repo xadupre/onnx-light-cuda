@@ -55,6 +55,51 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}
         run: python -m pytest unittests
 
+  test_cuda4cpu:
+    name: CUDA numerical checks on CPU (cuda4cpu)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up cuda4cpu
+        id: cuda4cpu
+        uses: javier-cabezas/cuda4cpu@f719b05819064a49de3b250f3a7c9b14249539ee # v0.7.0
+        with:
+          version: v0.7.0
+
+      - name: Set up CMake for the cuda4cpu toolchain
+        run: |
+          python3 -m venv "$RUNNER_TEMP/cmake"
+          "$RUNNER_TEMP/cmake/bin/python" -m pip install cmake==4.1.3
+          echo "$RUNNER_TEMP/cmake/bin" >> "$GITHUB_PATH"
+
+      - name: Build standalone CUDA compute tests for the CPU
+        env:
+          CUDA4CPU_TOOLCHAIN: ${{ steps.cuda4cpu.outputs.toolchain-file }}
+        run: |
+          cmake -S "$GITHUB_WORKSPACE" -B "$GITHUB_WORKSPACE/build/cuda4cpu" -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$CUDA4CPU_TOOLCHAIN" \
+            -DCMAKE_CUDA_ARCHITECTURES=75 \
+            -DONNX_LIGHT_CUDA_BUILD_PYTHON=OFF \
+            -DONNX_LIGHT_CUDA_BUILD_TESTS=ON \
+            -DONNX_LIGHT_CUDA_INSTALL=OFF
+          cmake --build "$GITHUB_WORKSPACE/build/cuda4cpu" --parallel "$(nproc)"
+
+      - name: Run compute tests on the CPU
+        run: ctest --test-dir "$GITHUB_WORKSPACE/build/cuda4cpu" --output-on-failure --no-tests=error
+
+      - name: Recheck the RMS reduction in reverse thread order
+        env:
+          CUDA4CPU_SCHEDULE: reverse
+        run: >-
+          ctest --test-dir "$GITHUB_WORKSPACE/build/cuda4cpu" --output-on-failure
+          --no-tests=error -R '^RMSNormalization\.'
+
   test_macos:
     name: Python without CUDA (macos-latest)
     runs-on: macos-latest

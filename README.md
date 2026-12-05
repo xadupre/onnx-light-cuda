@@ -42,7 +42,33 @@ and is linked statically on Linux; on Windows, the cuBLAS DLLs must be on `PATH`
 Core CI builds and tests the onnx-light integration on Linux and the standalone
 `ml_cuda_compute` library on Windows. The macOS job runs the Python model
 optimization and release-helper tests without building CUDA, which is not
-available on macOS. Tests that require a GPU skip on hosted runners.
+available on macOS. In the native CUDA jobs, tests that require a GPU skip on
+hosted runners.
+
+### Numerical checks without a GPU
+
+The separate cuda4cpu CI job executes the standalone C++ compute tests on a
+CPU, including a comparison of fused RMS normalization against a double-precision
+host reference. To reproduce it on Linux x86-64, install
+[cuda4cpu 0.7.0](https://github.com/javier-cabezas/cuda4cpu/releases/tag/v0.7.0),
+GCC 14+, Ninja and CMake 4.1+. Set `CUDA4CPU_PREFIX` to the cuda4cpu installation
+directory, then run from the repository root:
+
+```bash
+cmake -S "$PWD" -B "$PWD/build/cuda4cpu" -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE="$CUDA4CPU_PREFIX/lib/cuda4cpu/toolkit/cuda4cpu.cmake" \
+  -DCMAKE_CUDA_ARCHITECTURES=75 \
+  -DONNX_LIGHT_CUDA_BUILD_PYTHON=OFF \
+  -DONNX_LIGHT_CUDA_BUILD_TESTS=ON \
+  -DONNX_LIGHT_CUDA_INSTALL=OFF
+cmake --build "$PWD/build/cuda4cpu" --parallel "$(nproc)"
+ctest --test-dir "$PWD/build/cuda4cpu" --output-on-failure --no-tests=error
+CUDA4CPU_SCHEDULE=reverse ctest --test-dir "$PWD/build/cuda4cpu" \
+  --output-on-failure --no-tests=error -R '^RMSNormalization\.'
+```
+
+This build needs neither NVIDIA's toolkit nor onnx-light. The CPU results can
+catch numerical regressions but do not verify GPU-specific rounding or behavior.
 
 ## Usage
 
