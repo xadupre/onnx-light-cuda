@@ -127,7 +127,7 @@ dependency.
 `python -m pytest unittests` and the C++ tests built by `--cpp-tests` run
 without a GPU: the tests needing a device skip themselves.
 
-Only `unittests/cc/ml_cuda_compute/` is built when
+Only `ml_cuda_compute/tests/` is built when
 `ONNX_LIGHT_CUDA_BUILD_TESTS=ON` and `ONNX_LIGHT_CUDA_WITH_ONNX_LIGHT=OFF`.
 Enabling `ONNX_LIGHT_CUDA_WITH_ONNX_LIGHT` also builds `unittests/cc/onnx_light_cuda/`.
 

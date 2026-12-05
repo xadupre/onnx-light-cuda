@@ -364,7 +364,7 @@ if(ONNX_LIGHT_CUDA_BUILD_TESTS)
   endfunction()
 
   file(GLOB _ml_cuda_compute_test_sources CONFIGURE_DEPENDS
-      "${CMAKE_CURRENT_SOURCE_DIR}/unittests/cc/ml_cuda_compute/*/test_*.cc")
+      "${CMAKE_CURRENT_SOURCE_DIR}/ml_cuda_compute/tests/*/test_*.cc")
   foreach(_test_src IN LISTS _ml_cuda_compute_test_sources)
     onnx_light_cuda_add_test("${_test_src}" ml_cuda_compute)
   endforeach()
