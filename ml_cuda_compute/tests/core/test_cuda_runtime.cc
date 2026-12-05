@@ -5,6 +5,7 @@
 // Runs on the host: these paths never reach the CUDA driver.
 
 #include "ml_cuda_compute/math/abs.h"
+#include "ml_cuda_compute/math/matmul.h"
 #include "ml_cuda_compute/runtime.h"
 
 #include <gtest/gtest.h>
@@ -26,6 +27,11 @@ TEST(CudaRuntime, ZeroByteCopyIsNoOp) {
 TEST(CudaRuntime, EmptyAbsLaunchesNothing) {
   ml_cuda_compute::AbsFloat32(nullptr, nullptr, 0);
   ml_cuda_compute::AbsInt64(nullptr, nullptr, 0);
+}
+
+TEST(CudaRuntime, EmptyMatMulLaunchesNothing) {
+  ml_cuda_compute::MatMul(nullptr, nullptr, nullptr, ml_cuda_compute::ScalarType::Float32, 0, 1, 1,
+                          false);
 }
 
 } // namespace

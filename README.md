@@ -36,8 +36,13 @@ PYTHONPATH=$PWD:$PYTHONPATH python -m pytest unittests
 
 `CMAKE_CUDA_ARCHITECTURES` defaults to `all-major`; set
 `CMAKE_ARGS="-DCMAKE_CUDA_ARCHITECTURES=native"` to build only for the local GPU.
-The CUDA runtime is linked statically, so the binaries only require the driver.
-cuBLAS is also linked statically and implements matrix multiplication.
+The CUDA runtime is linked statically. cuBLAS implements matrix multiplication
+and is linked statically on Linux; on Windows, the cuBLAS DLLs must be on `PATH`.
+
+Core CI builds and tests the onnx-light integration on Linux and the standalone
+`ml_cuda_compute` library on Windows. The macOS job runs the Python model
+optimization and release-helper tests without building CUDA, which is not
+available on macOS. Tests that require a GPU skip on hosted runners.
 
 ## Usage
 
