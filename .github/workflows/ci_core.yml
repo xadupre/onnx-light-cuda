@@ -103,7 +103,7 @@ jobs:
         with:
           cuda: "13.0.2"
           method: network
-          sub-packages: '["nvcc", "cudart", "thrust", "cublas", "cublas_dev"]'
+          sub-packages: '["nvcc", "crt", "nvvm", "cudart", "thrust", "cublas", "cublas_dev"]'
 
       - name: Configure CUDA compute and its C++ tests
         run: >-
