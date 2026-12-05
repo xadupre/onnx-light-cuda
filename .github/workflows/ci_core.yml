@@ -10,7 +10,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# GitHub-hosted runners have no GPU: this job validates that everything builds
+# GitHub-hosted runners have no GPU: the Linux job validates that everything builds
 # against onnx-light main and runs the tests that do not need a device. Tests
 # requiring a GPU skip themselves when no CUDA device is visible.
 jobs:
@@ -54,3 +54,69 @@ jobs:
         env:
           PYTHONPATH: ${{ github.workspace }}
         run: python -m pytest unittests
+
+  test_macos:
+    name: Python without CUDA (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Set parallel build level
+        run: echo "CMAKE_BUILD_PARALLEL_LEVEL=$(sysctl -n hw.ncpu)" >> "$GITHUB_ENV"
+
+      - name: Build and install onnx-light from source
+        uses: ./.github/actions/setup-onnx-light
+
+      - name: Run tests that do not need the CUDA extension
+        run: >-
+          python -m pytest
+          unittests/python/test_model_optimization.py
+          unittests/python/test_onnx_light_release.py
+
+  test_windows:
+    name: CUDA compute (windows-2022, CUDA 13.0)
+    runs-on: windows-2022
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up MSVC for Ninja
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+
+      - name: Install the CUDA toolkit
+        uses: Jimver/cuda-toolkit@b6fc3a9f3f15256d9d94ffe1254f9c5a2565cde6 # v0.2.30
+        with:
+          cuda: "13.0.2"
+          method: network
+          sub-packages: '["nvcc", "crt", "nvvm", "cudart", "thrust", "cublas", "cublas_dev"]'
+
+      - name: Configure CUDA compute and its C++ tests
+        run: >-
+          cmake -S . -B build/cpp -G Ninja
+          "-DCMAKE_CUDA_COMPILER=$env:CUDA_PATH/bin/nvcc.exe"
+          -DCMAKE_CUDA_ARCHITECTURES=75
+          -DONNX_LIGHT_CUDA_BUILD_PYTHON=OFF
+          -DONNX_LIGHT_CUDA_BUILD_TESTS=ON
+
+      - name: Build CUDA compute and its C++ tests
+        run: cmake --build build/cpp --parallel $env:NUMBER_OF_PROCESSORS
+
+      - name: Run C++ tests
+        run: |
+          $env:PATH = "$env:CUDA_PATH\bin\x64;$env:PATH"
+          ctest --test-dir build/cpp --output-on-failure --no-tests=error
