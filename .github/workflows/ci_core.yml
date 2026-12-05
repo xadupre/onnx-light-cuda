@@ -117,4 +117,6 @@ jobs:
         run: cmake --build build/cpp --parallel $env:NUMBER_OF_PROCESSORS
 
       - name: Run C++ tests
-        run: ctest --test-dir build/cpp --output-on-failure --no-tests=error
+        run: |
+          $env:PATH = "$env:CUDA_PATH\bin\x64;$env:PATH"
+          ctest --test-dir build/cpp --output-on-failure --no-tests=error
