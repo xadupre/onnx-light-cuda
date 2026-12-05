@@ -8,8 +8,10 @@
   devices. These files are plain C++ and must not include CUDA headers.
 - `onnx_light_cuda/memory/`: `CudaArena` and host/device transfer helpers.
 - `onnx_light_cuda/onnx_py/_cudaregister.cc`: nanobind bindings.
-- `unittests/cc/`: GoogleTest tests; `test_onnx_light_*` link onnx-light. Tests
-  needing a GPU skip when `ml_cuda_compute::DeviceCount()` returns 0.
+- `unittests/cc/ml_cuda_compute/`: GoogleTest tests with no onnx-light dependency.
+- `unittests/cc/onnx_light_cuda/`: GoogleTest integration tests, built only with
+  `ONNX_LIGHT_CUDA_WITH_ONNX_LIGHT`. C++ tests needing a GPU skip when
+  `ml_cuda_compute::DeviceCount()` returns 0.
 - `unittests/python/`: pytest tests; GPU tests skip without a device. Keep
   tests runnable on CPU-only runners (CI has no GPU) and avoid mocks.
 - `docs/`: Sphinx documentation, C++ API through Doxygen and Breathe;
