@@ -9,6 +9,8 @@
 #include <cuda_runtime_api.h>
 
 #include <cstdio>
+#include <stdexcept>
+#include <string>
 
 namespace ml_cuda_compute {
 
@@ -23,6 +25,18 @@ int DeviceCount() noexcept {
 }
 
 void SetDevice(int device_index) { detail::Check(cudaSetDevice(device_index), "cudaSetDevice"); }
+
+void RequireDevicePointer(int device_index, const void *data) {
+  if (data == nullptr) {
+    throw std::invalid_argument("ml_cuda_compute: expected a non-null CUDA device pointer.");
+  }
+  cudaPointerAttributes attributes{};
+  detail::Check(cudaPointerGetAttributes(&attributes, data), "cudaPointerGetAttributes");
+  if (attributes.type != cudaMemoryTypeDevice || attributes.device != device_index) {
+    throw std::invalid_argument("ml_cuda_compute: expected memory on CUDA device " +
+                                std::to_string(device_index) + ".");
+  }
+}
 
 void *Allocate(int device_index, std::size_t bytes) {
   if (bytes == 0) {
@@ -56,12 +70,16 @@ void Copy(int device_index, void *destination, const void *source, std::size_t b
   cudaMemcpyKind cuda_kind = cudaMemcpyDeviceToDevice;
   switch (kind) {
   case CopyKind::kHostToDevice:
+    RequireDevicePointer(device_index, destination);
     cuda_kind = cudaMemcpyHostToDevice;
     break;
   case CopyKind::kDeviceToHost:
+    RequireDevicePointer(device_index, source);
     cuda_kind = cudaMemcpyDeviceToHost;
     break;
   case CopyKind::kDeviceToDevice:
+    RequireDevicePointer(device_index, destination);
+    RequireDevicePointer(device_index, source);
     cuda_kind = cudaMemcpyDeviceToDevice;
     break;
   }

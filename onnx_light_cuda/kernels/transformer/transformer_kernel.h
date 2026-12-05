@@ -75,8 +75,21 @@ inline ml_cuda_compute::BroadcastLayout Layout(const Shape &input, const Shape &
   return result;
 }
 
+inline void RequireCudaMemory(const Tensor &tensor) {
+  if (tensor.size_bytes() != 0)
+    ml_cuda_compute::RequireDevicePointer(sym::GPUIndex(tensor.device()), tensor.device_data());
+}
+
 inline Tensor Output(rt::RuntimeContext &ctx, int slot, int32_t type, const Shape &shape) {
-  return ctx.MakeOutputTensor(slot, type, shape, rt::PackedByteSize(type, Count(shape)));
+  Tensor tensor = ctx.MakeOutputTensor(slot, type, shape, rt::PackedByteSize(type, Count(shape)));
+  RequireCudaMemory(tensor);
+  return tensor;
+}
+
+inline Tensor Temporary(rt::RuntimeContext &ctx, int32_t type, const Shape &shape) {
+  Tensor tensor = ctx.MakeTemporaryTensor(type, shape, rt::PackedByteSize(type, Count(shape)));
+  RequireCudaMemory(tensor);
+  return tensor;
 }
 
 inline ml_cuda_compute::ScalarType Type(const Tensor &x) {
@@ -104,6 +117,7 @@ public:
 
   void Run(rt::RuntimeContext &ctx) override {
     const std::string &op = node_->op_type();
+    Require(sym::IsGPU(ctx.device()), op + " requires a CUDA device context.");
     ctx.RecordKernelUsage("onnx_light_cuda::" + op);
     ml_cuda_compute::SetDevice(sym::GPUIndex(ctx.device()));
     if (op == "Concat")
@@ -137,9 +151,9 @@ private:
             node_->op_type() + " input " + std::to_string(index) +
                 " must reside on the context's GPU.");
     int64_t count = Count(x.shape);
-    Require(x.size_bytes() == rt::PackedByteSize(x.data_type, count) &&
-                (count == 0 || x.device_data() != nullptr),
+    Require(x.size_bytes() == rt::PackedByteSize(x.data_type, count),
             node_->op_type() + " input buffer does not match its shape and data type.");
+    RequireCudaMemory(x);
     return x;
   }
 
