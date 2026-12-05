@@ -363,22 +363,22 @@ if(ONNX_LIGHT_CUDA_BUILD_TESTS)
     gtest_discover_tests(${_name} DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT 60)
   endfunction()
 
-  file(GLOB _test_sources CONFIGURE_DEPENDS
-      "${CMAKE_CURRENT_SOURCE_DIR}/unittests/cc/*/test_*.cc")
-  foreach(_test_src IN LISTS _test_sources)
-    get_filename_component(_test_name "${_test_src}" NAME_WE)
-    if(_test_name MATCHES "^test_onnx_light_")
-      if(ONNX_LIGHT_CUDA_WITH_ONNX_LIGHT)
-        # The test reaches CUDA through ml_cuda_compute's header-declared
-        # functions, which the shared registration library already exports.
-        if(_cuda_lib_type STREQUAL "SHARED")
-          onnx_light_cuda_add_test("${_test_src}" lib_onnx_light_cuda_kernels)
-        else()
-          onnx_light_cuda_add_test("${_test_src}" "lib_onnx_light_cuda_kernels;ml_cuda_compute")
-        endif()
-      endif()
-    else()
-      onnx_light_cuda_add_test("${_test_src}" ml_cuda_compute)
-    endif()
+  file(GLOB _ml_cuda_compute_test_sources CONFIGURE_DEPENDS
+      "${CMAKE_CURRENT_SOURCE_DIR}/ml_cuda_compute/tests/*/test_*.cc")
+  foreach(_test_src IN LISTS _ml_cuda_compute_test_sources)
+    onnx_light_cuda_add_test("${_test_src}" ml_cuda_compute)
   endforeach()
+
+  if(ONNX_LIGHT_CUDA_WITH_ONNX_LIGHT)
+    set(_onnx_light_cuda_test_libraries lib_onnx_light_cuda_kernels)
+    # The shared registration library already exports the compute functions.
+    if(NOT _cuda_lib_type STREQUAL "SHARED")
+      list(APPEND _onnx_light_cuda_test_libraries ml_cuda_compute)
+    endif()
+    file(GLOB _onnx_light_cuda_test_sources CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/unittests/cc/onnx_light_cuda/*/test_*.cc")
+    foreach(_test_src IN LISTS _onnx_light_cuda_test_sources)
+      onnx_light_cuda_add_test("${_test_src}" "${_onnx_light_cuda_test_libraries}")
+    endforeach()
+  endif()
 endif()
