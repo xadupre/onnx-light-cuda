@@ -22,7 +22,7 @@ from onnx_light_cuda import (
 class TestRegister(ExtTestCase):
     def test_registered_kernels(self):
         self.assertEqual(
-            registered_kernels(),
+            tuple(k for k in registered_kernels() if k.op_type == "Abs"),
             (
                 RegisteredKernel(
                     domain="ai.onnx",
@@ -46,7 +46,27 @@ class TestRegister(ExtTestCase):
         )
 
     def test_registered_kernel_names(self):
-        self.assertEqual(registered_kernel_names(), {"Abs": "onnx_light_cuda::Abs"})
+        names = registered_kernel_names()
+        self.assertEqual(names["Abs"], "onnx_light_cuda::Abs")
+        self.assertEqual(
+            set(names),
+            {
+                "Abs",
+                "Attention",
+                "Cast",
+                "Concat",
+                "Expand",
+                "Gather",
+                "MatMul",
+                "MatMulTransposedB",
+                "Mul",
+                "RMSNormalization",
+                "RotaryEmbedding",
+                "Sigmoid",
+                "SkipSimplifiedLayerNormalization",
+                "Transpose",
+            },
+        )
 
     def test_unknown_operator(self):
         with self.assertRaises(ValueError):

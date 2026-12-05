@@ -9,8 +9,7 @@ if(NOT _is_multi_config AND NOT CMAKE_BUILD_TYPE)
       "Debug" "Release" "RelWithDebInfo" "MinSizeRel")
 endif()
 
-# A single small kernel: compiling every major architecture keeps the binaries
-# portable without a noticeable build cost. Override with
+# Compiling every major architecture keeps the binaries portable. Override with
 # -DCMAKE_CUDA_ARCHITECTURES=native for local development.
 if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
   set(CMAKE_CUDA_ARCHITECTURES all-major)

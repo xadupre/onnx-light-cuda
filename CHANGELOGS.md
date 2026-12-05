@@ -6,6 +6,17 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- CUDA Qwen3 operators in FLOAT16, FLOAT32 and BFLOAT16: `Attention` with GQA
+  and KV caches, `RotaryEmbedding`, `RMSNormalization`,
+  `com.microsoft::SkipSimplifiedLayerNormalization`, `MatMul`, `Sigmoid`, `Mul`,
+  `Gather`, `Transpose`, `Expand` and `Cast`, plus host INT64 shape `Concat`.
+  Compute and ONNX wrappers are split by operator; cuBLAS is statically linked.
+- `tools.run_qwen` for CUDA prefill and cached decoding, and numerical tests of
+  all three floating types. Optional host control tensors in `make_runtime_context`.
+- `tools.tiny_llm` benchmarks LLM prefill and decode against ONNX Runtime CUDA.
+- CUDA model optimization fuses static transposed MatMul weights into cuBLAS
+  transpose operations; cached decode attention avoids score-matrix allocation.
+- `ml_cuda_compute/include` mirrors `ml_cuda_compute/src`: one header per operator.
 - Initial project structure mirroring onnx-light-cpu: `ml_cuda_compute` (CUDA kernels),
   `lib_onnx_light_cuda_kernels` (onnx-light registration) and the `onnx_light_cuda`
   Python package.

@@ -20,4 +20,4 @@ target_compile_features(ml_cuda_compute PRIVATE cuda_std_17)
 set_target_properties(ml_cuda_compute PROPERTIES
     POSITION_INDEPENDENT_CODE ON
     CUDA_RUNTIME_LIBRARY Static)
-target_link_libraries(ml_cuda_compute PUBLIC CUDA::cudart_static)
+target_link_libraries(ml_cuda_compute PUBLIC CUDA::cudart_static CUDA::cublas_static)
