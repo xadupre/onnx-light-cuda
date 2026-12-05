@@ -1,0 +1,47 @@
+// Copyright (c) ONNX Project Contributors
+//
+// SPDX-License-Identifier: Apache-2.0
+
+#include "kernel_common.cuh"
+#include "ml_cuda_compute/transformer/rotary_embedding.h"
+
+namespace ml_cuda_compute {
+using namespace kernel_detail;
+namespace {
+template <typename T>
+__global__ void RotaryKernel(const T *x, const T *cos, const T *sin, T *y, int64_t n,
+                             int64_t sequence, int64_t heads, int64_t width, int64_t rotary,
+                             bool interleaved, bool heads_first) {
+  for (int64_t i = int64_t(blockIdx.x) * blockDim.x + threadIdx.x; i < n;
+       i += int64_t(blockDim.x) * gridDim.x) {
+    int64_t d = i % width, row = i / width;
+    if (d >= rotary) {
+      y[i] = x[i];
+      continue;
+    }
+    int64_t b = row / (sequence * heads);
+    int64_t s = heads_first ? row % sequence : (row / heads) % sequence;
+    int64_t half = rotary / 2;
+    bool second = interleaved ? d % 2 : d >= half;
+    int64_t partner = interleaved ? (second ? d - 1 : d + 1) : (second ? d - half : d + half);
+    int64_t cache = (b * sequence + s) * half + (interleaved ? d / 2 : d % half);
+    y[i] = Write<T>(Read(x, i) * Read(cos, cache) +
+                    (second ? 1.f : -1.f) * Read(x, i - d + partner) * Read(sin, cache));
+  }
+}
+
+} // namespace
+
+void RotaryEmbedding(const void *x, const void *cos, const void *sin, void *y, ScalarType type,
+                     int64_t batch, int64_t sequence, int64_t heads, int64_t width, int64_t rotary,
+                     bool interleaved, bool heads_first) {
+  int64_t n = batch * sequence * heads * width;
+  if (!n)
+    return;
+  DISPATCH((RotaryKernel<<<Blocks(n), kThreads>>>(
+      static_cast<const T *>(x), static_cast<const T *>(cos), static_cast<const T *>(sin),
+      static_cast<T *>(y), n, sequence, heads, width, rotary, interleaved, heads_first)));
+  detail::Check(cudaGetLastError(), "RotaryEmbedding");
+}
+
+} // namespace ml_cuda_compute

@@ -2,9 +2,10 @@ onnx-light-cuda
 ===============
 
 **onnx-light-cuda** provides CUDA kernels for
-`onnx-light <https://github.com/xadupre/onnx-light>`_. It only ships the
-``Abs`` kernel for now. Kernels run on a ``RuntimeContext`` targeting a GPU:
-inputs, intermediates and outputs stay in device memory.
+`onnx-light <https://github.com/xadupre/onnx-light>`_, including Qwen3 transformer
+operators in FLOAT16, FLOAT32 and BFLOAT16. Kernels run on a ``RuntimeContext``
+targeting a GPU: data inputs, intermediates and outputs stay in device memory.
+Shape/axes control tensors may remain on the host.
 
 .. toctree::
     :maxdepth: 2
