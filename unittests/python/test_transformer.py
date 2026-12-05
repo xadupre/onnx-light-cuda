@@ -1,0 +1,336 @@
+# Copyright (c) ONNX Project Contributors
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Numerical tests for CUDA transformer kernels; no CPU data-kernel fallback."""
+
+import unittest
+
+import ml_dtypes
+import numpy as np
+from onnx_light.onnx.helper import np_dtype_to_tensor_dtype
+from onnx_light.onnx_lib import helper, numpy_helper
+from onnx_light.onnx_py._onnxpykernels import runtime
+
+import onnx_light_cuda as olc
+
+DTYPES = (np.float16, np.float32, ml_dtypes.bfloat16)
+
+
+@unittest.skipIf(olc.device_count() == 0, "No CUDA device available.")
+class TestTransformer(unittest.TestCase):
+    def run_op(self, op, feeds, outputs=("y",), domain="", host=(), device_index=0, **attrs):
+        context = olc.make_runtime_context(
+            device_index=device_index, opset=24, allow_host_tensors=True
+        )
+        olc.set_kernel_usage_recording(context, True)
+        inputs = [
+            helper.make_tensor_value_info(name, np_dtype_to_tensor_dtype(x.dtype), x.shape)
+            for name, x in feeds.items()
+        ]
+        node = helper.make_node(op, list(feeds), list(outputs), domain=domain, **attrs)
+        graph = helper.make_graph([node], "cuda_test", inputs, [])
+        model = helper.make_model(
+            graph,
+            opset_imports=[
+                helper.make_opsetid("", 24),
+                helper.make_opsetid("com.microsoft", 1),
+                helper.make_opsetid("onnx_light_cuda", 1),
+            ],
+        )
+        for name, array in feeds.items():
+            tensor = (
+                runtime.tensor_from_proto(numpy_helper.from_array(array, name))
+                if name in host
+                else olc.to_device(context, array, name)
+            )
+            context.put(name, tensor, "input")
+        # Declaring outputs keeps their storage live after the execution plan.
+        for name in outputs:
+            if name:
+                model.graph.output.append(helper.make_empty_tensor_value_info(name))
+        session = runtime.RuntimeSession(model)
+        session.run(context)
+        result = []
+        for name in outputs:
+            if name:
+                tensor = context.get(name)
+                self.assertEqual(tensor.device, f"GPU{device_index}")
+                result.append(olc.to_host(tensor))
+        self.assertEqual(olc.used_kernel_names(context), [f"onnx_light_cuda::{op}"])
+        return result
+
+    def close(self, actual, expected, dtype):
+        tol = 3e-2 if dtype == ml_dtypes.bfloat16 else 3e-3 if dtype == np.float16 else 2e-5
+        self.assertEqual(actual.dtype, np.dtype(dtype))
+        np.testing.assert_allclose(
+            actual.astype(np.float32), expected.astype(np.float32), rtol=tol, atol=tol
+        )
+
+    def test_matmul_and_empty_contraction(self):
+        rng = np.random.default_rng(42)
+        for dtype in DTYPES:
+            with self.subTest(dtype=dtype):
+                a = rng.normal(size=(2, 3, 7)).astype(dtype)
+                b = rng.normal(size=(7, 5)).astype(dtype)
+                (y,) = self.run_op("MatMul", {"a": a, "b": b})
+                self.close(y, a.astype(np.float32) @ b.astype(np.float32), dtype)
+                (y,) = self.run_op(
+                    "MatMul",
+                    {"a": np.empty((2, 0), dtype=dtype), "b": np.empty((0, 3), dtype=dtype)},
+                )
+                np.testing.assert_array_equal(y, np.zeros((2, 3), dtype=dtype))
+
+    def test_matmul_with_transposed_weight(self):
+        rng = np.random.default_rng(42)
+        for dtype in DTYPES:
+            with self.subTest(dtype=dtype):
+                a = rng.normal(size=(2, 3, 7)).astype(dtype)
+                b = rng.normal(size=(5, 7)).astype(dtype)
+                (y,) = self.run_op(
+                    "MatMulTransposedB", {"a": a, "b": b}, domain="onnx_light_cuda"
+                )
+                self.close(y, a.astype(np.float32) @ b.astype(np.float32).T, dtype)
+
+    @unittest.skipIf(olc.device_count() < 2, "Two CUDA devices required.")
+    def test_matmul_switches_devices_on_same_thread(self):
+        a = np.arange(21, dtype=np.float32).reshape(3, 7)
+        b = np.arange(35, dtype=np.float32).reshape(7, 5)
+        for device in (0, 1, 0):
+            with self.subTest(device=device):
+                (y,) = self.run_op("MatMul", {"a": a, "b": b}, device_index=device)
+                np.testing.assert_array_equal(y, a @ b)
+
+    def test_sigmoid_and_broadcast_mul(self):
+        for dtype in DTYPES:
+            with self.subTest(dtype=dtype):
+                x = np.linspace(-8, 8, 24).reshape(2, 3, 4).astype(dtype)
+                (y,) = self.run_op("Sigmoid", {"x": x})
+                self.close(y, 1 / (1 + np.exp(-x.astype(np.float32))), dtype)
+                b = np.array([0.5, -1, 0, 2], dtype=dtype)
+                (y,) = self.run_op("Mul", {"a": x, "b": b})
+                self.close(y, x.astype(np.float32) * b.astype(np.float32), dtype)
+                (y,) = self.run_op("Mul", {"a": np.empty((0, 4), dtype=dtype), "b": b})
+                self.assertEqual(y.shape, (0, 4))
+
+    def test_gather_transpose_expand(self):
+        indices = np.array([[2, -1], [0, 1]], dtype=np.int64)
+        for dtype in DTYPES:
+            with self.subTest(dtype=dtype):
+                x = np.arange(24).reshape(2, 3, 4).astype(dtype)
+                (y,) = self.run_op("Gather", {"x": x, "indices": indices}, axis=-2)
+                np.testing.assert_array_equal(y, np.take(x, indices, axis=-2))
+                (y,) = self.run_op("Transpose", {"x": x}, perm=[2, 0, 1])
+                np.testing.assert_array_equal(y, x.transpose(2, 0, 1))
+                (y,) = self.run_op(
+                    "Expand",
+                    {"x": x[:1, :1], "shape": np.array([2, 3, 4], dtype=np.int64)},
+                    host=("shape",),
+                )
+                np.testing.assert_array_equal(y, np.broadcast_to(x[:1, :1], (2, 3, 4)))
+
+    def test_transpose_2d_element_sizes(self):
+        for dtype in (*DTYPES, np.bool_, np.int64, np.float64):
+            with self.subTest(dtype=dtype):
+                x = (np.arange(33 * 37).reshape(33, 37) % 17).astype(dtype)
+                (y,) = self.run_op("Transpose", {"x": x}, perm=[1, 0])
+                np.testing.assert_array_equal(y, x.T)
+
+    def test_gather_rejects_invalid_indices(self):
+        with self.assertRaisesRegex(ValueError, "index out of bounds"):
+            self.run_op(
+                "Gather",
+                {"x": np.ones((3, 2), dtype=np.float32), "i": np.array([3], dtype=np.int64)},
+            )
+
+    def test_cast_and_expand_mask(self):
+        x = np.array([[[0, -1, 2]]], dtype=np.int64)
+        (mask,) = self.run_op("Cast", {"x": x}, to=9)
+        np.testing.assert_array_equal(mask, x != 0)
+        (y,) = self.run_op(
+            "Expand", {"x": mask, "shape": np.array([2, 4, 3], dtype=np.int64)}, host=("shape",)
+        )
+        np.testing.assert_array_equal(y, np.broadcast_to(mask, (2, 4, 3)))
+
+    def test_float_casts(self):
+        for source in DTYPES:
+            for target in DTYPES:
+                with self.subTest(source=source, target=target):
+                    x = np.linspace(-2, 3, 35).astype(source)
+                    (y,) = self.run_op(
+                        "Cast", {"x": x}, to=np_dtype_to_tensor_dtype(np.dtype(target))
+                    )
+                    np.testing.assert_array_equal(y, x.astype(target))
+
+    def test_shape_controls_and_device_views(self):
+        for dtype in DTYPES:
+            with self.subTest(dtype=dtype):
+                x = np.arange(8).reshape(2, 1, 4).astype(dtype)
+                nodes = [
+                    helper.make_node("Shape", ["x"], ["batch"], start=0, end=1),
+                    helper.make_node("Concat", ["batch", "tail"], ["shape"], axis=0),
+                    helper.make_node("Expand", ["x", "shape"], ["expanded"]),
+                    helper.make_node("Reshape", ["expanded", "flat"], ["y"]),
+                ]
+                graph = helper.make_graph(
+                    nodes,
+                    "shapes",
+                    [
+                        helper.make_tensor_value_info(
+                            "x", np_dtype_to_tensor_dtype(x.dtype), x.shape
+                        )
+                    ],
+                    [helper.make_empty_tensor_value_info("y")],
+                    initializer=[
+                        numpy_helper.from_array(np.array([3, 4], dtype=np.int64), "tail"),
+                        numpy_helper.from_array(np.array([0, -1], dtype=np.int64), "flat"),
+                    ],
+                )
+                model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 24)])
+                context = olc.make_runtime_context(opset=24, allow_host_tensors=True)
+                session = runtime.RuntimeSession(model)
+                for _ in range(2):
+                    context.put("x", olc.to_device(context, x), "input")
+                    session.run(context)
+                    self.assertEqual(context.get("y").device, "GPU0")
+                    np.testing.assert_array_equal(
+                        olc.to_host(context.get("y")),
+                        np.broadcast_to(x, (2, 3, 4)).reshape(2, 12),
+                    )
+
+    def test_no_cpu_data_fallback(self):
+        with self.assertRaisesRegex(ValueError, "must reside on the context's GPU"):
+            self.run_op("Sigmoid", {"x": np.ones((3,), dtype=np.float32)}, host=("x",))
+
+    def test_normalization_and_fused_residual(self):
+        rng = np.random.default_rng(0)
+        for dtype in DTYPES:
+            with self.subTest(dtype=dtype):
+                x = rng.normal(size=(2, 3, 16)).astype(dtype)
+                skip = rng.normal(size=x.shape).astype(dtype)
+                gamma = rng.uniform(0.5, 1.5, size=16).astype(dtype)
+                bias = rng.normal(size=16).astype(dtype)
+                xf = x.astype(np.float32)
+                scale = gamma.astype(np.float32)
+                (y,) = self.run_op("RMSNormalization", {"x": x, "scale": gamma}, epsilon=1e-6)
+                self.close(
+                    y,
+                    xf / np.sqrt(np.mean(xf * xf, axis=-1, keepdims=True) + 1e-6) * scale,
+                    dtype,
+                )
+                y, mean, inv, residual = self.run_op(
+                    "SkipSimplifiedLayerNormalization",
+                    {"x": x, "skip": skip, "gamma": gamma, "bias": bias},
+                    outputs=("y", "mean", "inv", "residual"),
+                    domain="com.microsoft",
+                    epsilon=1e-6,
+                )
+                summed = xf + skip.astype(np.float32) + bias.astype(np.float32)
+                expected_inv = 1 / np.sqrt(
+                    np.mean(summed * summed, axis=-1, keepdims=True) + 1e-6
+                )
+                self.close(y, summed * expected_inv * scale, dtype)
+                np.testing.assert_array_equal(residual, summed.astype(dtype))
+                np.testing.assert_array_equal(mean, np.zeros((2, 3, 1), dtype=np.float32))
+                np.testing.assert_allclose(inv, expected_inv, rtol=2e-6, atol=2e-6)
+
+    def test_rotary_both_layouts_and_interleaving(self):
+        rng = np.random.default_rng(5)
+        for dtype in DTYPES:
+            for hf, interleaved in ((False, 0), (False, 1), (True, 0), (True, 1)):
+                with self.subTest(dtype=dtype, heads_first=hf, interleaved=interleaved):
+                    x = rng.normal(size=(2, 3, 2, 8)).astype(dtype)
+                    cos = np.cos(rng.normal(size=(2, 3, 2))).astype(dtype)
+                    sin = np.sin(rng.normal(size=(2, 3, 2))).astype(dtype)
+                    xf = x.astype(np.float32)
+                    a = xf[..., :4:2] if interleaved else xf[..., :2]
+                    b = xf[..., 1:4:2] if interleaved else xf[..., 2:4]
+                    c, s = cos.astype(np.float32)[:, :, None], sin.astype(np.float32)[:, :, None]
+                    real, imag = a * c - b * s, a * s + b * c
+                    expected = xf.copy()
+                    if interleaved:
+                        expected[..., :4:2], expected[..., 1:4:2] = real, imag
+                    else:
+                        expected[..., :2], expected[..., 2:4] = real, imag
+                    data = x.transpose(0, 2, 1, 3) if hf else x.reshape(2, 3, 16)
+                    (y,) = self.run_op(
+                        "RotaryEmbedding",
+                        {"x": data, "cos": cos, "sin": sin},
+                        num_heads=2,
+                        rotary_embedding_dim=4,
+                        interleaved=interleaved,
+                    )
+                    expected = (
+                        expected.transpose(0, 2, 1, 3) if hf else expected.reshape(2, 3, 16)
+                    )
+                    self.close(y, expected, dtype)
+
+    def test_attention_prefill_and_decode_with_gqa(self):
+        rng = np.random.default_rng(4)
+        for dtype in DTYPES:
+            for hf, past, mask_kind, seq in (
+                (False, 0, "bool", 3),
+                (False, 2, "bool", 3),
+                (True, 2, "additive", 3),
+                (False, 2, "bool", 1),
+                (True, 2, "additive", 1),
+                (False, 0, "bool", 1),
+            ):
+                with self.subTest(
+                    dtype=dtype, heads_first=hf, past=past, mask=mask_kind, seq=seq
+                ):
+                    batch, heads, kh, dim, vd = 2, 4, 2, 8, 6
+                    q = rng.normal(size=(batch, heads, seq, dim)).astype(dtype)
+                    k = rng.normal(size=(batch, kh, seq, dim)).astype(dtype)
+                    v = rng.normal(size=(batch, kh, seq, vd)).astype(dtype)
+                    pk = rng.normal(size=(batch, kh, past, dim)).astype(dtype)
+                    pv = rng.normal(size=(batch, kh, past, vd)).astype(dtype)
+                    mask = np.ones((batch, 1, seq, seq + past), dtype=np.bool_)
+                    if seq > 1:
+                        mask[:, :, 0] = False
+                    mask[:, :, :, -1] = False
+                    if mask_kind == "additive":
+                        mask = np.where(mask, 0, -np.inf).astype(dtype)
+
+                    def layout(x):
+                        return x if hf else x.transpose(0, 2, 1, 3).reshape(batch, seq, -1)
+
+                    y, present_k, present_v = self.run_op(
+                        "Attention",
+                        {
+                            "q": layout(q),
+                            "k": layout(k),
+                            "v": layout(v),
+                            "mask": mask,
+                            "pk": pk,
+                            "pv": pv,
+                        },
+                        outputs=("y", "present_k", "present_v"),
+                        q_num_heads=heads,
+                        kv_num_heads=kh,
+                        is_causal=1,
+                    )
+                    expected_k, expected_v = (
+                        np.concatenate((pk, k), 2),
+                        np.concatenate((pv, v), 2),
+                    )
+                    np.testing.assert_array_equal(present_k, expected_k)
+                    np.testing.assert_array_equal(present_v, expected_v)
+                    keys = np.repeat(expected_k.astype(np.float32), heads // kh, axis=1)
+                    values = np.repeat(expected_v.astype(np.float32), heads // kh, axis=1)
+                    scores = q.astype(np.float32) @ keys.swapaxes(-1, -2) / np.sqrt(dim)
+                    allowed = np.arange(seq + past)[None, :] <= np.arange(seq)[:, None] + past
+                    if mask_kind == "bool":
+                        scores = np.where(mask & allowed, scores, -np.inf)
+                    else:
+                        scores = np.where(allowed, scores + mask.astype(np.float32), -np.inf)
+                    maximum = np.max(scores, axis=-1, keepdims=True)
+                    scores = np.exp(scores - np.where(np.isfinite(maximum), maximum, 0))
+                    denominator = scores.sum(axis=-1, keepdims=True)
+                    probs = scores / np.where(denominator == 0, 1, denominator)
+                    expected = probs @ values
+                    self.close(y, layout(expected), dtype)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

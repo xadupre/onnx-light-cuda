@@ -2,7 +2,7 @@
 onnx-light-cuda provides CUDA kernels for onnx-light.
 
 The available operators and data types are exposed by
-:func:`registered_kernels`; the only kernel for now is ``Abs``. Kernels run on
+:func:`registered_kernels`, including transformer kernels for Qwen3. Kernels run on
 a ``RuntimeContext`` targeting a GPU (see :func:`make_runtime_context`):
 inputs, intermediates and outputs stay in device memory.
 """
@@ -28,6 +28,7 @@ from ._register import (
     set_kernel_usage_recording,
     used_kernel_names,
 )
+from ._optimize import optimize_model_for_cuda
 
 __version__ = "0.1.0"
 
@@ -37,6 +38,7 @@ __all__ = [
     "clear_used_kernel_names",
     "device_count",
     "make_runtime_context",
+    "optimize_model_for_cuda",
     "register_kernel_for_session",
     "register_kernel_global",
     "register_kernels",

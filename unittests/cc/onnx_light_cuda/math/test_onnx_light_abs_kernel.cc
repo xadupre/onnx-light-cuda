@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
+#include "onnx_light_cuda/kernels/kernel_registration.h"
 #include "onnx_light_cuda/kernels/math/abs_kernel.h"
 #include "onnx_light_cuda/kernels/register_kernels.h"
 #include "onnx_light_cuda/memory/cuda_arena.h"
@@ -75,7 +76,8 @@ protected:
 };
 
 TEST_F(OnnxLightCudaAbsKernel, RunsChainedNodesInDeviceMemory) {
-  ASSERT_EQ(onnx_light_cuda::RegisterAllKernelsForSession(*ctx_), 1u);
+  ASSERT_EQ(onnx_light_cuda::RegisterAllKernelsForSession(*ctx_),
+            onnx_light_cuda::CollectRegisteredKernels().size());
   ctx_->set_kernel_usage_enabled(true);
   rt_ns::RuntimeSession session(ctx_->GetExecutionPlan(graph_));
 
@@ -148,7 +150,8 @@ TEST_F(OnnxLightCudaAbsKernel, GlobalRegistrationCoversVisibleDevices) {
   EXPECT_TRUE(onnx_light_cuda::RegisterKernelGlobal("", "Abs"));
   EXPECT_FALSE(onnx_light_cuda::RegisterKernelGlobal("ai.onnx", "Abs", /*replace=*/false));
   EXPECT_EQ(onnx_light_cuda::RegisterAllKernelsGlobal(),
-            static_cast<std::size_t>(ml_cuda_compute::DeviceCount()));
+            static_cast<std::size_t>(ml_cuda_compute::DeviceCount()) *
+                onnx_light_cuda::CollectRegisteredKernels().size());
 
   ctx_->set_kernel_usage_enabled(true);
   rt_ns::RuntimeSession session(ctx_->GetExecutionPlan(graph_));

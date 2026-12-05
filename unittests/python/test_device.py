@@ -23,7 +23,7 @@ class TestDeviceHelpers(ExtTestCase):
 
     def test_make_runtime_context_registers_kernels(self):
         context = olc.make_runtime_context(register=False)
-        self.assertEqual(olc.register_kernels_for_session(context), 1)
+        self.assertEqual(olc.register_kernels_for_session(context), len(olc.registered_kernels()))
         self.assertFalse(olc.register_kernel_for_session(context, "", "Abs", replace=False))
         self.assertTrue(olc.register_kernel_for_session(context, "ai.onnx", "Abs"))
 

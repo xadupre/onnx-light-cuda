@@ -53,7 +53,11 @@ class CudaArena(runtime.DeviceArena):
 
 
 def make_runtime_context(
-    device_index: int = 0, opset: int = 18, arena: Any = None, register: bool = True
+    device_index: int = 0,
+    opset: int = 18,
+    arena: Any = None,
+    register: bool = True,
+    allow_host_tensors: bool = False,
 ) -> Any:
     """Creates a ``RuntimeContext`` running on ``GPU<device_index>``.
 
@@ -61,6 +65,8 @@ def make_runtime_context(
     :param opset: default ONNX opset of the kernel context
     :param arena: device arena, a new :class:`CudaArena` when ``None``
     :param register: registers every onnx-light-cuda kernel on the context
+    :param allow_host_tensors: accepts CPU control tensors (shapes/axes); data kernels
+        still require GPU tensors
     :return: the runtime context
     """
     if arena is None:
@@ -69,6 +75,7 @@ def make_runtime_context(
         runtime.KernelContext(runtime.default_opset(opset)),
         device=f"GPU{device_index}",
         device_arena=arena,
+        allow_host_tensors=allow_host_tensors,
     )
     if register:
         _extension().register_all_kernels_for_session(context, True)

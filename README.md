@@ -13,9 +13,11 @@
 CUDA kernels for [onnx-light](https://github.com/xadupre/onnx-light), the GPU
 counterpart of [onnx-light-cpu](https://github.com/xadupre/onnx-light-cpu).
 
-The project currently ships a single CUDA kernel, **`Abs`**, for FLOAT, DOUBLE,
-FLOAT16, BFLOAT16, INT8, INT16, INT32 and INT64. It runs on a `RuntimeContext`
-targeting a GPU: inputs, intermediates and outputs stay in device memory.
+CUDA kernels cover **Qwen3 inference**, including grouped-query attention with
+KV caches, rotary embeddings, RMS normalization, fused residual normalization,
+matrix multiplication, activations and tensor movement. Numerical kernels support
+**FLOAT16, FLOAT32 and BFLOAT16**, with FLOAT32 accumulation. `Abs` also supports
+DOUBLE and signed integers. Data inputs, intermediates and outputs stay on the GPU.
 
 Current development version: **0.1.0**. See the [changelog](CHANGELOGS.md).
 
@@ -35,6 +37,7 @@ PYTHONPATH=$PWD:$PYTHONPATH python -m pytest unittests
 `CMAKE_CUDA_ARCHITECTURES` defaults to `all-major`; set
 `CMAKE_ARGS="-DCMAKE_CUDA_ARCHITECTURES=native"` to build only for the local GPU.
 The CUDA runtime is linked statically, so the binaries only require the driver.
+cuBLAS is also linked statically and implements matrix multiplication.
 
 ## Usage
 
@@ -73,6 +76,43 @@ Registration functions:
 
 `registered_kernels()` lists the inventory without a GPU, and
 `set_kernel_usage_recording` / `used_kernel_names` report which kernels ran.
+
+### Qwen3
+
+From a source checkout, run prefill followed by cached decoding:
+
+```bash
+PYTHONPATH=$PWD:$PYTHONPATH python -m tools.run_qwen /path/to/qwen3/model.onnx --steps 2
+```
+
+The runner uploads weights and data inputs once as appropriate, keeps KV caches
+on CUDA, and checks that every output resides on the GPU. Only small shape/axes
+control tensors remain on the host (`allow_host_tensors=True`); data kernels
+reject host inputs rather than falling back to CPU computation.
+`optimize_model_for_cuda(model)` fuses `MatMul` operations whose right-hand
+operand is an exclusive transpose of a static 2-D initializer. cuBLAS consumes
+the original weight with a transpose flag, so the large transposed weight is
+never materialized or copied for each inference.
+
+Benchmark prefill and one-token decode against ONNX Runtime's CUDA provider
+(median latency, logits and KV caches validated against the ORT reference):
+
+```bash
+PYTHONPATH=$PWD:$PYTHONPATH python -m tools.tiny_llm /path/to/qwen3/model.onnx \
+    --dtype float16 float32 bfloat16 --allow-mismatch -v
+```
+
+`Shape`, `Reshape` and `Unsqueeze` reuse onnx-light's device-independent kernels.
+The host-only `Concat` implementation joins INT64 shape vectors. `Expand` and
+`Transpose` move actual tensor data on CUDA. `Cast` supports conversions between
+the three floating types and INT64-to-BOOL masks.
+
+The initial transformer implementations cover the model's operator variants:
+`MatMul` takes a rank-2 right operand; `RotaryEmbedding` takes pre-gathered
+sin/cos caches; `Attention` supports rank-3/rank-4 Q/K/V, GQA, causal and
+boolean/additive masks, optional past caches and present-cache outputs.
+Softmax uses FLOAT32 and `softcap=0`. Prefill materializes its score matrix;
+single-token decode uses fused attention without a score-matrix allocation.
 
 ## C++
 
