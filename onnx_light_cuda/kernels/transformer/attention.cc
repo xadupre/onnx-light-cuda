@@ -62,8 +62,7 @@ void TransformerKernel::RunAttention(rt::RuntimeContext &ctx) {
   auto cache = [&](int slot, int64_t dim) {
     Shape shape{batch, kh, total, dim};
     return HasOutput(slot) ? Output(ctx, slot, q.data_type, shape)
-                           : ctx.MakeTemporaryTensor(q.data_type, shape,
-                                                     rt::PackedByteSize(q.data_type, Count(shape)));
+                           : Temporary(ctx, q.data_type, shape);
   };
   Tensor present_k = cache(1, width), present_v = cache(2, vw);
   ml_cuda_compute::AppendKV(pk ? pk->device_data() : nullptr, k.device_data(),
@@ -72,8 +71,7 @@ void TransformerKernel::RunAttention(rt::RuntimeContext &ctx) {
                             present_v.device_data(), type, batch, kh, past, current, vw, hf);
   std::unique_ptr<Tensor> scores;
   if (sequence != 1 || total > ml_cuda_compute::kMaxFusedAttentionKeys) {
-    scores = std::make_unique<Tensor>(ctx.MakeTemporaryTensor(
-        DataType::FLOAT, scores_shape, rt::PackedByteSize(DataType::FLOAT, Count(scores_shape))));
+    scores = std::make_unique<Tensor>(Temporary(ctx, DataType::FLOAT, scores_shape));
   }
   ml_cuda_compute::Attention(
       q.device_data(), present_k.device_data(), present_v.device_data(),

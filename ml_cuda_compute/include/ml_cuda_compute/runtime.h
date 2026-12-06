@@ -27,6 +27,11 @@ int DeviceCount() noexcept;
 /// @throws std::runtime_error on failure.
 void SetDevice(int device_index);
 
+/// Requires a pointer to CUDA device memory on ``device_index``.
+/// @throws std::invalid_argument for null pointers or memory of the wrong type or device.
+/// @throws std::runtime_error on CUDA runtime failure.
+void RequireDevicePointer(int device_index, const void *data);
+
 /// Allocates ``bytes`` bytes on ``device_index``. Zero-byte requests return
 /// ``nullptr`` without calling the driver.
 /// @throws std::runtime_error on failure.
@@ -37,6 +42,8 @@ void *Allocate(int device_index, std::size_t bytes);
 void Free(int device_index, void *data) noexcept;
 
 /// Copies ``bytes`` bytes synchronously with respect to the host.
+/// For nonzero copies, each device operand must be CUDA memory on ``device_index``.
+/// @throws std::invalid_argument for an invalid device operand.
 /// @throws std::runtime_error on failure.
 void Copy(int device_index, void *destination, const void *source, std::size_t bytes,
           CopyKind kind);

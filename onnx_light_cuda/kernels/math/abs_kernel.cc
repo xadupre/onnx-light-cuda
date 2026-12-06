@@ -53,9 +53,12 @@ void AbsKernel::operator()(const Tensor &x, Tensor &output) const {
   if (n == 0) {
     return;
   }
-  ml_cuda_compute::SetDevice(sym_ns::GPUIndex(x.device()));
+  const int device_index = sym_ns::GPUIndex(x.device());
+  ml_cuda_compute::SetDevice(device_index);
   const void *px = x.device_data();
   void *py = output.device_data();
+  ml_cuda_compute::RequireDevicePointer(device_index, px);
+  ml_cuda_compute::RequireDevicePointer(device_index, py);
   switch (static_cast<DataType>(x.data_type)) {
   case DataType::FLOAT:
     ml_cuda_compute::AbsFloat32(static_cast<const float *>(px), static_cast<float *>(py), n);

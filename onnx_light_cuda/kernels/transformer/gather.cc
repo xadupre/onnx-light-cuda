@@ -19,7 +19,7 @@ void TransformerKernel::RunGather(rt::RuntimeContext &ctx) {
   for (size_t d = axis + 1; d < x.shape.size(); ++d)
     shape.push_back(x.shape[d]);
   Tensor y = Output(ctx, 0, x.data_type, shape);
-  Tensor error = ctx.MakeTemporaryTensor(DataType::INT32, {}, sizeof(int32_t));
+  Tensor error = Temporary(ctx, DataType::INT32, {});
   ml_cuda_compute::Gather(x.device_data(), static_cast<const int64_t *>(indices.device_data()),
                           y.device_data(), rt::ElementSize(x.data_type),
                           x.shape.product(0, axis, "Gather"), x.shape[axis],

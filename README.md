@@ -69,6 +69,8 @@ Device tensors implement DLPack, so `torch.from_dlpack(context.get("y"))` expose
 the output to PyTorch without a copy, and `runtime.Tensor.from_dlpack(x)` wraps a
 PyTorch CUDA tensor `x` as an input without a copy. A device output can also feed
 another context directly. See the examples in `docs/examples`.
+The CUDA kernels and transfer helpers require nonempty device buffers to be backed
+by CUDA device memory on the corresponding `GPU<i>`.
 
 Registration functions:
 
