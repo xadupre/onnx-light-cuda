@@ -49,7 +49,7 @@ hosted runners.
 
 The separate cuda4cpu CI job executes the standalone C++ compute tests on a
 CPU, including a comparison of fused RMS normalization against a double-precision
-host reference. To reproduce it on Linux x86-64, install
+host reference. To reproduce it on Linux x86-64 with glibc 2.39+, install
 [cuda4cpu 0.7.0](https://github.com/javier-cabezas/cuda4cpu/releases/tag/v0.7.0),
 GCC 14+, Ninja and CMake 4.1+. Set `CUDA4CPU_PREFIX` to the cuda4cpu installation
 directory, then run from the repository root:
