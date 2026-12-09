@@ -28,6 +28,7 @@ dev = [
 ]
 docs = [
     "breathe",
+    "matplotlib",
     "ml_dtypes",
     "myst-parser",
     "pydata-sphinx-theme",

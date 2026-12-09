@@ -167,7 +167,7 @@ Enabling `ONNX_LIGHT_CUDA_WITH_ONNX_LIGHT` also builds `unittests/cc/onnx_light_
 ## Documentation
 
 ```bash
-pip install breathe ml_dtypes myst-parser pydata-sphinx-theme "sphinx>=7" sphinx-copybutton sphinx-gallery
+pip install breathe matplotlib ml_dtypes myst-parser pydata-sphinx-theme "sphinx>=7" sphinx-copybutton sphinx-gallery
 PYTHONPATH=$PWD sphinx-build -W -b html docs dist/html
 ```
 
