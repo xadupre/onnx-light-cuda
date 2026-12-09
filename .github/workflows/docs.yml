@@ -42,7 +42,7 @@ jobs:
 
       - name: Install documentation dependencies
         run: |
-          pip install breathe ml_dtypes myst-parser pydata-sphinx-theme \
+          pip install breathe matplotlib ml_dtypes myst-parser pydata-sphinx-theme \
             "sphinx>=7" sphinx-copybutton sphinx-gallery
 
       - name: Build package

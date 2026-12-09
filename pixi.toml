@@ -37,6 +37,7 @@ ruff = "==0.17.6"
 [feature.docs.dependencies]
 breathe = "*"
 doxygen = "*"
+matplotlib = "*"
 ml_dtypes = "*"
 myst-parser = "*"
 pydata-sphinx-theme = "*"
