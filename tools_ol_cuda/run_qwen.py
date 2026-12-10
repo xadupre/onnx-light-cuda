@@ -4,7 +4,7 @@
 
 """Run Qwen3 prefill and cached decoding entirely on CUDA.
 
-Example: ``python -m tools.run_qwen /path/to/model.onnx --steps 2``.
+Example: ``python -m tools_ol_cuda.run_qwen /path/to/model.onnx --steps 2``.
 Only shape/axes tensors remain on the host. No CPU data kernels are registered.
 """
 

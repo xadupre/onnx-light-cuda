@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare LLM prefill and one-token decode on ONNX Runtime CUDA and onnx-light-cuda.
+"""Compare LLM prefill and one-token decode on two CUDA runtimes using a local model.
 
 The FLOAT/FLOAT16 tensors of the model can be converted to FLOAT, FLOAT16 or
 BFLOAT16 when requested. Every run uses the prompt and all KV caches produced by
@@ -8,7 +8,7 @@ GPU once and outputs stay on the GPU: the timings only measure the forward pass
 (ONNX Runtime through IOBinding, onnx-light-cuda followed by a device
 synchronization).
 
-Example: ``python -m tools.tiny_llm model.onnx --dtype float16 bfloat16 -v``.
+Example: ``python -m tools_ol_cuda.benchmark_model model.onnx --dtype float16 bfloat16``.
 """
 
 from __future__ import annotations
@@ -33,9 +33,28 @@ TOKEN_INPUTS = ("input_ids", "position_ids", "attention_mask")
 FLOAT_TYPES = {"float32": 1, "float16": 10, "bfloat16": 16}
 
 
-def _progress(verbose, message, *, level=1):
+def _progress(verbose, message, *, level=1, name="benchmark_model"):
     if verbose >= level:
-        print(f"[tiny_llm] {message}", file=sys.stderr, flush=True)
+        print(f"[{name}] {message}", file=sys.stderr, flush=True)
+
+
+def _add_progress_options(parser):
+    progress = parser.add_mutually_exclusive_group()
+    progress.add_argument(
+        "-v",
+        "--verbose",
+        action="count",
+        default=1,
+        help="Add session details to stderr; -vv also shows each run",
+    )
+    progress.add_argument(
+        "-q",
+        "--quiet",
+        action="store_const",
+        const=0,
+        dest="verbose",
+        help="Hide benchmark progress on stderr (the final report is still printed)",
+    )
 
 
 def _numpy_dtype(dtype):
@@ -64,13 +83,15 @@ def _model_path(model, directory, dtype, source_dtype):
     return model if dtype == source_dtype else directory / f"model-{dtype}.onnx"
 
 
-def _convert_model(model, destination, dtype, source_dtype):
+def _convert_model(model, destination, dtype, source_dtype, verbose=0):
     """Stores a copy of the model whose ``source_dtype`` tensors use ``dtype``."""
     from onnx_light.onnx import load, numpy_helper, save
 
     source, target = FLOAT_TYPES[source_dtype], FLOAT_TYPES[dtype]
+    _progress(verbose, "Conversion: loading model and external weights", level=2)
     converted = load(str(model), load_external_data=True)
     graph = converted.graph
+    _progress(verbose, f"Conversion: casting {source_dtype} tensors to {dtype}", level=2)
     for value in [*graph.input, *graph.output, *graph.value_info]:
         if value.type.HasField("tensor_type") and value.type.tensor_type.elem_type == source:
             value.type.tensor_type.elem_type = target
@@ -88,6 +109,7 @@ def _convert_model(model, destination, dtype, source_dtype):
                 attribute.t.CopyFrom(cast(attribute.t))
             if node.op_type == "Cast" and attribute.name == "to" and attribute.i == source:
                 attribute.i = target
+    _progress(verbose, f"Conversion: writing {destination.name} and external weights", level=2)
     save(
         converted,
         str(destination),
@@ -100,19 +122,30 @@ def _convert_model(model, destination, dtype, source_dtype):
 def _ort_session(model):
     import onnxruntime as ort
 
-    return ort.InferenceSession(str(model), providers=["CUDAExecutionProvider"])
+    session = ort.InferenceSession(str(model), providers=["CUDAExecutionProvider"])
+    if "CUDAExecutionProvider" not in session.get_providers():
+        raise RuntimeError("ONNX Runtime could not initialize CUDAExecutionProvider.")
+    return session
 
 
 class _OrtRunner:
     """Runs ONNX Runtime CUDA with device-resident inputs and outputs."""
 
     def __init__(self, model, feeds, names):
-        import onnxruntime as ort
-
         self.session = _ort_session(model)
         self.names = names
         self.binding = self.session.io_binding()
+        self.set_inputs(feeds)
+
+    def set_inputs(self, feeds, cache=None):
+        import onnxruntime as ort
+
+        self.binding.clear_binding_inputs()
+        self.binding.clear_binding_outputs()
         self.values = []
+        for name, value in (cache or {}).items():
+            self.values.append((name, value))
+            self.binding.bind_ortvalue_input(name, value)
         for name, value in feeds.items():
             if value.dtype == _numpy_dtype("bfloat16"):
                 # NumPy has no bfloat16: allocate the CUDA buffer by ONNX type, copy the bits.
@@ -124,15 +157,18 @@ class _OrtRunner:
                 ortvalue = ort.OrtValue.ortvalue_from_numpy(value, "cuda", 0)
             self.values.append((name, ortvalue))
             self.binding.bind_ortvalue_input(name, ortvalue)
-        for name in names:
+        for name in self.names:
             self.binding.bind_output(name, "cuda", 0)
 
     def run(self):
         self.session.run_with_iobinding(self.binding)
         self.binding.synchronize_outputs()
 
+    def device_outputs(self):
+        return self.binding.get_outputs()
+
     def outputs(self):
-        values = self.binding.get_outputs()
+        values = self.device_outputs()
         if all(value.data_type() != "tensor(bfloat16)" for value in values):
             return [value.numpy() for value in values]
         # NumPy cannot wrap bfloat16 OrtValues: rerun once into host buffers and read the bits.
@@ -193,16 +229,24 @@ class _CudaRunner:
                 )
                 tensor = olc.to_device(self.context, array, initializer.name)
             self.context.put(initializer.name, tensor, "initializer")
-        for name, value in feeds.items():
-            self.context.put(name, olc.to_device(self.context, value, name), "input")
+        self.set_inputs(feeds)
         self.session = runtime.RuntimeSession(proto)
+
+    def set_inputs(self, feeds, cache=None):
+        for name, value in (cache or {}).items():
+            self.context.put(name, value, "input")
+        for name, value in feeds.items():
+            self.context.put(name, self.olc.to_device(self.context, value, name), "input")
 
     def run(self):
         self.session.run(self.context)
         self.olc.synchronize()
 
+    def device_outputs(self):
+        return [self.context.get(name) for name in self.names]
+
     def outputs(self):
-        return [self.olc.to_host(self.context.get(name)) for name in self.names]
+        return [self.olc.to_host(value) for value in self.device_outputs()]
 
     def check_kernels(self):
         names = sorted(set(self.olc.used_kernel_names(self.context)))
@@ -214,11 +258,20 @@ class _CudaRunner:
 def _prepare_inputs(model, directory, prompt_length, dtypes, source_dtype, verbose=0):
     for dtype in dtypes:
         if dtype != source_dtype:
-            _progress(verbose, f"Converting model to {dtype}", level=2)
+            _progress(verbose, f"Converting model from {source_dtype} to {dtype}")
+            started = perf_counter()
             _convert_model(
-                model, _model_path(model, directory, dtype, source_dtype), dtype, source_dtype
+                model,
+                _model_path(model, directory, dtype, source_dtype),
+                dtype,
+                source_dtype,
+                verbose,
             )
-    _progress(verbose, "Reference: initializing ONNX Runtime CUDA session", level=2)
+            _progress(
+                verbose, f"Conversion to {dtype} complete in {perf_counter() - started:.2f} s"
+            )
+    _progress(verbose, "Reference: initializing ONNX Runtime CUDA session")
+    _progress(verbose, "ONNX Runtime: loading model and optimizing graph", level=2)
     session = _ort_session(model)
     inputs = {value.name: value for value in session.get_inputs()}
     output_metadata = {value.name: value for value in session.get_outputs()}
@@ -267,7 +320,10 @@ def _prepare_inputs(model, directory, prompt_length, dtypes, source_dtype, verbo
         "attention_mask": np.ones((1, prompt_length), dtype=np.int64),
         **{name: np.empty(shape, dtype=cache_dtype) for name, shape in cache_shapes.items()},
     }
-    _progress(verbose, "Reference: running prefill", level=2)
+    _progress(
+        verbose,
+        f"Reference: running prefill ({prompt_length} prompt tokens, {len(layers)} KV layers)",
+    )
     logits, *cache = expected = session.run(names, prefill)
     decode = {
         "input_ids": np.argmax(logits[:, -1:, :], axis=-1).astype(np.int64),
@@ -275,8 +331,9 @@ def _prepare_inputs(model, directory, prompt_length, dtypes, source_dtype, verbo
         "attention_mask": np.ones((1, prompt_length + 1), dtype=np.int64),
         **dict(zip(cache_outputs, cache, strict=True)),
     }
-    _progress(verbose, "Reference: running decode", level=2)
+    _progress(verbose, "Reference: running decode (1 token, using prefill KV caches)")
     decode_expected = session.run(names, decode)
+    _progress(verbose, "Reference: saving inputs and expected outputs")
     for phase, feeds, outputs in (
         ("prefill", prefill, expected),
         ("decode", decode, decode_expected),
@@ -306,7 +363,7 @@ def _measure_backend(
     mismatches = {}
     for phase in ("prefill", "decode"):
         label = f"{backend} {dtype} {phase}"
-        _progress(verbose, f"{label}: preparing inputs and validating outputs", level=2)
+        _progress(verbose, f"{label}: loading inputs")
         with np.load(directory / f"{phase}-inputs.npz", allow_pickle=False) as archive:
             source = _numpy_dtype(source_dtype)
             feeds = {
@@ -320,8 +377,14 @@ def _measure_backend(
         with np.load(directory / f"{phase}-expected.npz", allow_pickle=False) as archive:
             expected = {name: archive[name] for name in archive.files}
         names = list(expected)
+        _progress(verbose, f"{label}: initializing session and binding inputs", level=2)
+        started = perf_counter()
         try:
             runner = runner_type(path, feeds, names)
+            _progress(
+                verbose, f"{label}: session ready in {perf_counter() - started:.2f} s", level=2
+            )
+            _progress(verbose, f"{label}: checking logits and KV caches against the reference")
             runner.run()
         except Exception as error:
             if backend != "onnxruntime" or dtype == source_dtype:
@@ -356,16 +419,24 @@ def _measure_backend(
         if any(counts.values()):
             mismatches[phase] = {"counts": counts, "totals": totals, "same_token": same_token}
         if warmup:
-            _progress(verbose, f"{label}: {warmup} warmup runs", level=2)
-        for _ in range(warmup):
+            _progress(verbose, f"{label}: {warmup} warmup runs")
+        for index in range(warmup):
             runner.run()
-        _progress(verbose, f"{label}: {repeat} timed runs", level=2)
+            _progress(verbose, f"{label}: warmup {index + 1}/{warmup} complete", level=3)
+        _progress(verbose, f"{label}: {repeat} timed runs")
         samples = []
-        for _ in range(repeat):
+        for index in range(repeat):
             started = perf_counter()
             runner.run()
-            samples.append(perf_counter() - started)
+            elapsed = perf_counter() - started
+            samples.append(elapsed)
+            _progress(
+                verbose,
+                f"{label}: run {index + 1}/{repeat} took {elapsed * 1000:.3f} ms",
+                level=3,
+            )
         results[phase] = float(np.median(samples)) * 1000
+        _progress(verbose, f"{label}: median {results[phase]:.3f} ms")
         del runner
     if mismatches:
         results["mismatches"] = mismatches
@@ -375,18 +446,12 @@ def _measure_backend(
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "model", type=Path, help="FP32 or FP16 ONNX LLM with past/present KV caches"
+        "model", type=Path, help="Local FP32 or FP16 ONNX LLM with past/present KV caches"
     )
     parser.add_argument("--prompt-length", type=int, default=256)
     parser.add_argument("--warmup", type=int, default=10)
     parser.add_argument("--repeat", type=int, default=50)
-    parser.add_argument(
-        "-v",
-        "--verbose",
-        action="count",
-        default=0,
-        help="Show benchmark progress on stderr; repeat (-vv) for phase details",
-    )
+    _add_progress_options(parser)
     parser.add_argument(
         "--allow-mismatch",
         action="store_true",
@@ -408,10 +473,16 @@ def main(argv=None):
     _progress(args.verbose, f"Reading model {model}")
     source_dtype = _source_dtype(model)
     dtypes = list(dict.fromkeys(args.dtype or [source_dtype]))
-    with TemporaryDirectory(prefix="onnx-light-cuda-tiny-llm-") as workdir:
+    _progress(
+        args.verbose,
+        f"Source: {source_dtype}; testing {', '.join(dtypes)}, {args.prompt_length} prompt "
+        f"tokens, {args.warmup} warmups and {args.repeat} timed runs",
+    )
+    with TemporaryDirectory(prefix="onnx-light-cuda-benchmark-model-") as workdir:
         directory = Path(workdir)
         # Preparation and each timed backend have separate processes and CUDA contexts.
         _progress(args.verbose, "Preparing ONNX Runtime CUDA reference")
+        started = perf_counter()
         with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as pool:
             pool.submit(
                 _prepare_inputs,
@@ -422,17 +493,21 @@ def main(argv=None):
                 source_dtype,
                 args.verbose,
             ).result()
+        _progress(args.verbose, f"Reference ready in {perf_counter() - started:.2f} s")
         input_shapes = {}
         for phase in ("prefill", "decode"):
             with np.load(directory / f"{phase}-inputs.npz", allow_pickle=False) as archive:
                 input_shapes[phase] = {name: archive[name].shape for name in archive.files}
         timings = {}
+        total = len(dtypes) * len(BACKENDS)
         for index, dtype in enumerate(dtypes):
             backends = BACKENDS if index % 2 == 0 else tuple(reversed(BACKENDS))
             for backend in backends:
-                _progress(args.verbose, f"Benchmarking {backend} {dtype}")
+                label = f"{backend} {dtype}"
+                _progress(args.verbose, f"[{len(timings) + 1}/{total}] Benchmarking {label}")
+                started = perf_counter()
                 with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as pool:
-                    timings[dtype, backend] = pool.submit(
+                    result = pool.submit(
                         _measure_backend,
                         backend,
                         model,
@@ -444,6 +519,11 @@ def main(argv=None):
                         args.allow_mismatch,
                         args.verbose,
                     ).result()
+                timings[dtype, backend] = result
+                if "unsupported" in result:
+                    _progress(args.verbose, f"{label}: unsupported ({result['unsupported']})")
+                else:
+                    _progress(args.verbose, f"{label}: done in {perf_counter() - started:.2f} s")
     print(
         f"Batch 1, {args.prompt_length} prompt tokens, CUDA, "
         f"{args.warmup} warmups, {args.repeat} runs; median latency."

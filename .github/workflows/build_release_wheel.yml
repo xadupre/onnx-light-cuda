@@ -63,14 +63,14 @@ jobs:
             dnf config-manager --add-repo
             https://developer.download.nvidia.com/compute/cuda/repos/rhel8/${{ matrix.cuda_repo }}/cuda-rhel8.repo &&
             dnf install -y cuda-nvcc-13-0 cuda-cudart-devel-13-0 libcublas-devel-13-0 &&
-            python3 {project}/tools/onnx_light_release.py clone {project}/../onnx-light
+            python3 {project}/tools_ol_cuda/onnx_light_release.py clone {project}/../onnx-light
           CIBW_BEFORE_BUILD: >-
             "/host$SCCACHE_PATH" --version &&
             python -m pip install "cmake>=4" scikit-build-core nanobind==3.1.0 &&
-            python {project}/tools/onnx_light_release.py install
+            python {project}/tools_ol_cuda/onnx_light_release.py install
           CIBW_BEFORE_TEST: >-
             "/host$SCCACHE_PATH" --show-stats &&
-            python {project}/tools/onnx_light_release.py install
+            python {project}/tools_ol_cuda/onnx_light_release.py install
           CIBW_TEST_COMMAND: python {project}/unittests/python/wheel_registration_smoke.py
           CIBW_REPAIR_WHEEL_COMMAND_LINUX: >-
             auditwheel repair
