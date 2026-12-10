@@ -21,6 +21,8 @@ from tools_ol_cuda.benchmark_model import (
     BACKENDS,
     CACHE_INPUT,
     FLOAT_TYPES,
+    POSITION_IDS_INPUT,
+    REQUIRED_TOKEN_INPUTS,
     TOKEN_INPUTS,
     _add_progress_options,
     _CudaRunner,
@@ -38,10 +40,13 @@ def _model_info(model):
     graph = load(str(model), load_external_data=False).graph
     inputs = {value.name: value.type.tensor_type for value in graph.input}
     outputs = {value.name: value.type.tensor_type for value in graph.output}
-    if not set(TOKEN_INPUTS).issubset(inputs) or "logits" not in outputs:
-        raise ValueError("Expected input_ids, position_ids, attention_mask and logits.")
-    if any(inputs[name].elem_type != TensorProto.INT64 for name in TOKEN_INPUTS):
-        raise ValueError("Token, position and attention mask inputs must be INT64.")
+    if not set(REQUIRED_TOKEN_INPUTS).issubset(inputs) or "logits" not in outputs:
+        raise ValueError("Expected input_ids, attention_mask and logits.")
+    if any(inputs[name].elem_type != TensorProto.INT64 for name in REQUIRED_TOKEN_INPUTS):
+        raise ValueError("Token and attention mask inputs must be INT64.")
+    if POSITION_IDS_INPUT in inputs and inputs[POSITION_IDS_INPUT].elem_type != TensorProto.INT64:
+        raise ValueError("position_ids must be INT64 when present.")
+    has_position_ids = POSITION_IDS_INPUT in inputs
     logits = outputs["logits"]
     if logits.elem_type not in (FLOAT_TYPES["float32"], FLOAT_TYPES["float16"]):
         raise ValueError("The logits output must be FLOAT or FLOAT16.")
@@ -76,10 +81,10 @@ def _model_info(model):
         layers.setdefault(layer, set()).add(kind)
     if not layers or any(kinds != {"key", "value"} for kinds in layers.values()):
         raise ValueError("Expected past key and value inputs for every cache layer.")
-    return vocab_size, cache
+    return vocab_size, cache, has_position_ids
 
 
-def _generate(runner, read_logits, prompt, empty_cache, new_tokens):
+def _generate(runner, read_logits, prompt, empty_cache, new_tokens, has_position_ids):
     generated = []
     elapsed = []
     tokens = prompt
@@ -90,9 +95,10 @@ def _generate(runner, read_logits, prompt, empty_cache, new_tokens):
         length = tokens.shape[1]
         feeds = {
             "input_ids": tokens,
-            "position_ids": np.arange(past, past + length, dtype=np.int64)[None, :],
             "attention_mask": np.ones((1, past + length), dtype=np.int64),
         }
+        if has_position_ids:
+            feeds[POSITION_IDS_INPUT] = np.arange(past, past + length, dtype=np.int64)[None, :]
         if past == 0:
             feeds.update(empty_cache)
         runner.set_inputs(feeds, device_cache)
@@ -109,7 +115,9 @@ def _generate(runner, read_logits, prompt, empty_cache, new_tokens):
     return generated, elapsed[0] * 1000, float(np.mean(elapsed[1:])) * 1000
 
 
-def _measure_backend(backend, model, cache, prompt, new_tokens, warmup, repeat, verbose):
+def _measure_backend(
+    backend, model, cache, prompt, new_tokens, warmup, repeat, verbose, has_position_ids
+):
     _log(verbose, f"{backend}: initializing session and loading weights", level=2)
     names = ["logits", *(present for present, _, _ in cache.values())]
     empty_cache = {
@@ -128,13 +136,15 @@ def _measure_backend(backend, model, cache, prompt, new_tokens, warmup, repeat, 
     if warmup:
         _log(verbose, f"{backend}: {warmup} warmup runs")
     for index in range(warmup):
-        _generate(runner, read_logits, prompt, empty_cache, new_tokens)
+        _generate(runner, read_logits, prompt, empty_cache, new_tokens, has_position_ids)
         _log(verbose, f"{backend}: warmup {index + 1}/{warmup} complete", level=3)
 
     _log(verbose, f"{backend}: {repeat} timed runs")
     samples = []
     for index in range(repeat):
-        tokens, prefill, decode = _generate(runner, read_logits, prompt, empty_cache, new_tokens)
+        tokens, prefill, decode = _generate(
+            runner, read_logits, prompt, empty_cache, new_tokens, has_position_ids
+        )
         samples.append((prefill, decode))
         _log(
             verbose,
@@ -167,7 +177,7 @@ def main(argv=None):
 
     model = args.model.resolve(strict=True)
     _log(args.verbose, f"Reading model {model}")
-    vocab_size, cache = _model_info(model)
+    vocab_size, cache, has_position_ids = _model_info(model)
     prompt = np.random.default_rng(42).integers(
         0, vocab_size, size=(1, args.prompt_length), dtype=np.int64
     )
@@ -185,6 +195,7 @@ def main(argv=None):
                 args.warmup,
                 args.repeat,
                 args.verbose,
+                has_position_ids,
             ).result()
     print(
         f"Batch 1, {args.prompt_length} prompt tokens, {args.new_tokens} greedy tokens, CUDA, "
