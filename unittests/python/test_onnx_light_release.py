@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for tools/onnx_light_release.py used by the release workflows."""
+"""Tests for tools_ol_cuda/onnx_light_release.py used by the release workflows."""
 
 import json
 import re
@@ -11,7 +11,7 @@ from pathlib import Path
 
 from onnx_light.ext_test_case import ExtTestCase
 
-from tools import onnx_light_release as release
+from tools_ol_cuda import onnx_light_release as release
 
 
 class TestOnnxLightRelease(ExtTestCase):

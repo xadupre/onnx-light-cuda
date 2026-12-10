@@ -115,7 +115,7 @@ Registration functions:
 From a source checkout, run prefill followed by cached decoding:
 
 ```bash
-PYTHONPATH=$PWD:$PYTHONPATH python -m tools.run_qwen /path/to/qwen3/model.onnx --steps 2
+PYTHONPATH=$PWD:$PYTHONPATH python -m tools_ol_cuda.run_qwen /path/to/qwen3/model.onnx --steps 2
 ```
 
 The runner uploads weights and data inputs once as appropriate, keeps KV caches
@@ -127,13 +127,33 @@ operand is an exclusive transpose of a static 2-D initializer. cuBLAS consumes
 the original weight with a transpose flag, so the large transposed weight is
 never materialized or copied for each inference.
 
-Benchmark prefill and one-token decode against ONNX Runtime's CUDA provider
-(median latency, logits and KV caches validated against the ORT reference):
+### CUDA model benchmarks
+
+From the source checkout, benchmark a local ONNX LLM with past/present KV caches
+against ONNX Runtime's CUDA provider (`onnxruntime-gpu`). Neither benchmark
+downloads models. Keep any external weights next to the model.
+
+The forward-pass benchmark reports median prefill and one-token decode latency
+and checks logits and KV caches against the ORT reference. Both benchmarks use
+the model unchanged, at its native precision (FLOAT or FLOAT16 logits):
 
 ```bash
-PYTHONPATH=$PWD:$PYTHONPATH python -m tools.tiny_llm /path/to/qwen3/model.onnx \
-    --dtype float16 float32 bfloat16 --allow-mismatch -v
+PYTHONPATH=$PWD:$PYTHONPATH python -m tools_ol_cuda.benchmark_model /path/to/model.onnx \
+    --allow-mismatch
 ```
+
+The generation benchmark compares greedy token selection over several steps,
+keeping each runtime's KV caches on CUDA:
+
+```bash
+PYTHONPATH=$PWD:$PYTHONPATH python -m tools_ol_cuda.benchmark_model_generate /path/to/model.onnx \
+    --prompt-length 256 --new-tokens 10 --warmup 2 --repeat 10
+```
+
+Both benchmarks print progress on stderr by default. `-v` adds session details,
+`-vv` adds per-run timings, and `--quiet` keeps only the final report on stdout.
+
+### Transformer operator coverage
 
 `Shape`, `Reshape` and `Unsqueeze` reuse onnx-light's device-independent kernels.
 The host-only `Concat` implementation joins INT64 shape vectors. `Expand` and

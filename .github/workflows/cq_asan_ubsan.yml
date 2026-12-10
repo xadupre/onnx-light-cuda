@@ -43,7 +43,7 @@ jobs:
           SCCACHE_GHA_ENABLED: "true"
           ASAN_OPTIONS: detect_leaks=1:protect_shadow_gap=0:strict_init_order=1:check_initialization_order=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
-          LSAN_OPTIONS: suppressions=${{ github.workspace }}/tools/sanitizers/lsan_suppressions.txt
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/tools_ol_cuda/sanitizers/lsan_suppressions.txt
           CMAKE_ARGS: >-
             -DCMAKE_BUILD_TYPE=Debug
             -DCMAKE_CUDA_ARCHITECTURES=75
