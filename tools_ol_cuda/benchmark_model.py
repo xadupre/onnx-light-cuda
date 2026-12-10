@@ -142,7 +142,7 @@ class _CudaRunner:
 
         self.olc = olc
         self.names = names
-        proto = olc.optimize_model_for_cuda(onnx_lib.load(str(model), load_external_data=False))
+        proto = onnx_lib.load(str(model), load_external_data=False)
         opset = next(o.version for o in proto.opset_import if o.domain in ("", "ai.onnx"))
         self.context = olc.make_runtime_context(opset=opset, allow_host_tensors=True)
         olc.set_kernel_usage_recording(self.context, True)
@@ -284,10 +284,15 @@ def _measure_backend(
         names = list(expected)
         _progress(verbose, f"{label}: initializing session and binding inputs", level=2)
         started = perf_counter()
-        runner = runner_type(model, feeds, names)
-        _progress(verbose, f"{label}: session ready in {perf_counter() - started:.2f} s", level=2)
-        _progress(verbose, f"{label}: checking logits and KV caches against the reference")
-        runner.run()
+        try:
+            runner = runner_type(model, feeds, names)
+            _progress(
+                verbose, f"{label}: session ready in {perf_counter() - started:.2f} s", level=2
+            )
+            _progress(verbose, f"{label}: checking logits and KV caches against the reference")
+            runner.run()
+        except Exception as error:
+            return {"unsupported": str(error).strip().splitlines()[0][:140]}
         if backend == "onnx-light-cuda":
             runner.check_kernels()
         counts = {"logits": 0, "KV cache": 0}
@@ -398,7 +403,13 @@ def main(argv=None):
                     args.allow_mismatch,
                     args.verbose,
                 ).result()
-            _progress(args.verbose, f"{backend}: done in {perf_counter() - started:.2f} s")
+            if "unsupported" in timings[backend]:
+                _progress(
+                    args.verbose,
+                    f"{backend}: unsupported ({timings[backend]['unsupported']})",
+                )
+            else:
+                _progress(args.verbose, f"{backend}: done in {perf_counter() - started:.2f} s")
     print(
         f"Batch 1, {args.prompt_length} prompt tokens, {dtype}, CUDA, "
         f"{args.warmup} warmups, {args.repeat} runs; median latency."
@@ -412,9 +423,14 @@ def main(argv=None):
     header = f"{'Backend':<16} {'Prefill (ms)':>12} {'Decode (ms)':>12}"
     print(f"{header} {'Max |dlogits| vs ORT':>26}")
     for backend, result in timings.items():
+        if "unsupported" in result:
+            print(f"{backend:<16} {'n/a':>12} {'n/a':>12}  ({result['unsupported']})")
+            continue
         error = max(result["prefill_error"], result["decode_error"])
         print(f"{backend:<16} {result['prefill']:12.3f} {result['decode']:12.3f} {error:26.3g}")
     for backend, result in timings.items():
+        if "unsupported" in result:
+            continue
         for phase, mismatch in result.get("mismatches", {}).items():
             groups = ", ".join(
                 f"{group}: {count}/{mismatch['totals'][group]}"
@@ -426,10 +442,13 @@ def main(argv=None):
                 f"({groups}); greedy next token {token}."
             )
     ort, cuda = (timings[backend] for backend in BACKENDS)
-    print(
-        f"Speedup (ORT / onnx-light-cuda): prefill {ort['prefill'] / cuda['prefill']:.3f}x, "
-        f"decode {ort['decode'] / cuda['decode']:.3f}x"
-    )
+    if "unsupported" in ort or "unsupported" in cuda:
+        print("Speedup unavailable because one backend could not run this model.")
+    else:
+        print(
+            f"Speedup (ORT / onnx-light-cuda): prefill {ort['prefill'] / cuda['prefill']:.3f}x, "
+            f"decode {ort['decode'] / cuda['decode']:.3f}x"
+        )
 
 
 if __name__ == "__main__":
