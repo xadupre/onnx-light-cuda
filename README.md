@@ -186,10 +186,20 @@ Enabling `ONNX_LIGHT_CUDA_WITH_ONNX_LIGHT` also builds `unittests/cc/onnx_light_
 
 ## Documentation
 
+The documentation workflow uses cuda4cpu to run the CUDA gallery examples
+on a CPU-only runner, without NVIDIA's toolkit. The PyTorch interoperability
+example still needs a real CUDA device and is skipped on that runner.
+
+To build locally on a CPU, use the cuda4cpu prerequisites and `CUDA4CPU_PREFIX`
+from [Numerical checks without a GPU](#numerical-checks-without-a-gpu). Build
+onnx-light first as described above and make sure Doxygen is available.
+
 ```bash
 pip install breathe matplotlib ml_dtypes myst-parser pydata-sphinx-theme "sphinx>=7" sphinx-copybutton sphinx-gallery
-PYTHONPATH=$PWD sphinx-build -W -b html docs dist/html
+CMAKE_ARGS="-DCMAKE_TOOLCHAIN_FILE=\"$CUDA4CPU_PREFIX/lib/cuda4cpu/toolkit/cuda4cpu.cmake\" -DCMAKE_CUDA_ARCHITECTURES=75" \
+  CMAKE_BUILD_PARALLEL_LEVEL="$(nproc)" \
+  python setup.py build_ext --inplace --onnx-light-source --build-temp build/docs-cuda4cpu
+PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}" sphinx-build -W -b html docs dist/html
 ```
 
-Doxygen must be available. `pixi run -e docs build-doc` does the same in the pixi
-environment.
+`pixi run -e docs build-doc` remains available for builds with NVIDIA's toolkit.
