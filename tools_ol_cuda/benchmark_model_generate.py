@@ -9,9 +9,7 @@ binding and greedy token selection; only logits are read back to the host.
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ProcessPoolExecutor
 from functools import partial
-from multiprocessing import get_context
 from pathlib import Path
 from time import perf_counter
 
@@ -29,6 +27,7 @@ from tools_ol_cuda.benchmark_model import (
     _numpy_dtype,
     _OrtRunner,
     _progress,
+    _run_in_worker,
 )
 
 _log = partial(_progress, name="benchmark_model_generate")
@@ -184,19 +183,18 @@ def main(argv=None):
     timings = {}
     for index, backend in enumerate(BACKENDS, 1):
         _log(args.verbose, f"[{index}/{len(BACKENDS)}] Benchmarking {backend}")
-        with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as pool:
-            timings[backend] = pool.submit(
-                _measure_backend,
-                backend,
-                model,
-                cache,
-                prompt,
-                args.new_tokens,
-                args.warmup,
-                args.repeat,
-                args.verbose,
-                has_position_ids,
-            ).result()
+        timings[backend] = _run_in_worker(
+            _measure_backend,
+            backend,
+            model,
+            cache,
+            prompt,
+            args.new_tokens,
+            args.warmup,
+            args.repeat,
+            args.verbose,
+            has_position_ids,
+        )
     print(
         f"Batch 1, {args.prompt_length} prompt tokens, {args.new_tokens} greedy tokens, CUDA, "
         f"{args.warmup} warmups, {args.repeat} runs; median latency "
@@ -218,4 +216,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        raise SystemExit(130) from None

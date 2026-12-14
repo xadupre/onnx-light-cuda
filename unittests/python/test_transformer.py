@@ -20,10 +20,19 @@ DTYPES = (np.float16, np.float32, ml_dtypes.bfloat16)
 @unittest.skipIf(olc.device_count() == 0, "No CUDA device available.")
 class TestTransformer(unittest.TestCase):
     def run_op(
-        self, op, feeds, outputs=("y",), domain="", host=(), device_index=0, opset=24, **attrs
+        self,
+        op,
+        feeds,
+        outputs=("y",),
+        domain="",
+        host=(),
+        device_index=0,
+        opset=24,
+        arena=None,
+        **attrs,
     ):
         context = olc.make_runtime_context(
-            device_index=device_index, opset=opset, allow_host_tensors=True
+            device_index=device_index, opset=opset, arena=arena, allow_host_tensors=True
         )
         olc.set_kernel_usage_recording(context, True)
         inputs = [
@@ -468,6 +477,20 @@ class TestTransformer(unittest.TestCase):
                     probs = scores / np.where(denominator == 0, 1, denominator)
                     expected = probs @ values
                     self.close(y, layout(expected), dtype)
+
+    def test_long_attention_prefill_uses_no_score_matrix(self):
+        seq, heads, kv_heads, width = 1024, 4, 2, 8
+        arena = olc.CudaArena()
+        q = np.zeros((1, heads, seq, width), dtype=np.float32)
+        k = np.zeros((1, kv_heads, seq, width), dtype=np.float32)
+        v = np.broadcast_to(
+            np.linspace(0, 1, seq, dtype=np.float32)[None, None, :, None], k.shape
+        )
+        (y,) = self.run_op("Attention", {"q": q, "k": k, "v": v}, is_causal=1, arena=arena)
+        expected = np.broadcast_to(v[:, :1] / 2, q.shape)
+        self.close(y, expected, np.float32)
+        score_matrix_bytes = heads * seq * seq * np.dtype(np.float32).itemsize
+        self.assertLess(arena.peak_allocated_size, score_matrix_bytes)
 
 
 if __name__ == "__main__":

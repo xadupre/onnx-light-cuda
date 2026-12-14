@@ -15,7 +15,6 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-from concurrent.futures import ProcessPoolExecutor
 from multiprocessing import get_context
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -31,6 +30,7 @@ REQUIRED_TOKEN_INPUTS = ("input_ids", "attention_mask")
 POSITION_IDS_INPUT = "position_ids"
 TOKEN_INPUTS = (*REQUIRED_TOKEN_INPUTS, POSITION_IDS_INPUT)
 FLOAT_TYPES = {"float32": 1, "float16": 10, "bfloat16": 16}
+VALIDATION_CHUNK_SIZE = 1 << 20
 
 
 def _progress(verbose, message, *, level=1, name="benchmark_model"):
@@ -55,6 +55,44 @@ def _add_progress_options(parser):
         dest="verbose",
         help="Hide benchmark progress on stderr (the final report is still printed)",
     )
+
+
+def _send_worker_result(writer, fn, args):
+    with writer:
+        writer.send(fn(*args))
+
+
+def _run_in_worker(fn, *args):
+    """Run one benchmark stage in a fresh CUDA context and reap it on interruption."""
+    ctx = get_context("spawn")
+    reader, writer = ctx.Pipe(duplex=False)
+    with reader, writer:
+        worker = ctx.Process(target=_send_worker_result, args=(writer, fn, args))
+        try:
+            worker.start()
+            writer.close()
+            try:
+                result = reader.recv()
+            except EOFError as error:
+                worker.join()
+                raise RuntimeError(
+                    f"Benchmark worker {fn.__name__} exited with code {worker.exitcode} "
+                    "without returning a result."
+                ) from error
+            worker.join()
+            if worker.exitcode != 0:
+                raise RuntimeError(
+                    f"Benchmark worker {fn.__name__} exited with code {worker.exitcode}."
+                )
+            return result
+        finally:
+            if worker.pid is not None and worker.is_alive():
+                worker.terminate()
+                worker.join(timeout=1)
+                if worker.is_alive():
+                    worker.kill()
+                    worker.join()
+            worker.close()
 
 
 def _numpy_dtype(dtype):
@@ -128,7 +166,7 @@ class _OrtRunner:
         return self.binding.get_outputs()
 
     def outputs(self):
-        return [value.numpy() for value in self.device_outputs()]
+        return (value.numpy() for value in self.device_outputs())
 
 
 class _CudaRunner:
@@ -144,7 +182,14 @@ class _CudaRunner:
         self.names = names
         proto = onnx_lib.load(str(model), load_external_data=False)
         opset = next(o.version for o in proto.opset_import if o.domain in ("", "ai.onnx"))
-        self.context = olc.make_runtime_context(opset=opset, allow_host_tensors=True)
+        self.arena = olc.CudaArena()
+        # Reusing oversized blocks for small, long-lived KV outputs can exhaust VRAM
+        # even when logical live bytes fit. Do not retain freed blocks in this runner.
+        self.arena.retention_cap = 0
+        self.context = olc.make_runtime_context(
+            opset=opset, arena=self.arena, allow_host_tensors=True
+        )
+        self.context.release_intermediates = True
         olc.set_kernel_usage_recording(self.context, True)
         for initializer in proto.graph.initializer:
             # Shape kernels (Reshape, Unsqueeze) read small INT64 control tensors on the host.
@@ -165,15 +210,23 @@ class _CudaRunner:
         for name, value in feeds.items():
             self.context.put(name, self.olc.to_device(self.context, value, name), "input")
 
-    def run(self):
+    def run(self, verbose=0, label="onnx-light-cuda"):
         self.session.run(self.context)
+        if verbose >= 2:
+            _progress(
+                verbose,
+                f"{label}: dispatch returned; synchronizing GPU "
+                f"(arena peak: {self.arena.peak_allocated_size / 2**20:.1f} MiB live, "
+                f"{self.arena.reserved_size / 2**20:.1f} MiB currently reserved)",
+                level=2,
+            )
         self.olc.synchronize()
 
     def device_outputs(self):
         return [self.context.get(name) for name in self.names]
 
     def outputs(self):
-        return [self.olc.to_host(value) for value in self.device_outputs()]
+        return (self.olc.to_host(value) for value in self.device_outputs())
 
     def check_kernels(self):
         names = sorted(set(self.olc.used_kernel_names(self.context)))
@@ -260,6 +313,47 @@ def _prepare_inputs(model, directory, prompt_length, dtype, verbose=0):
         np.savez(directory / f"{phase}-expected.npz", **dict(zip(names, outputs, strict=True)))
 
 
+def _validate_outputs(outputs, expected, label, dtype, allow_mismatch):
+    rtol, atol = TOLERANCES[dtype]
+    counts = {"logits": 0, "KV cache": 0}
+    totals = {"logits": 0, "KV cache": 0}
+    logit_error = 0.0
+    same_token = False
+    for name, result in zip(expected.files, outputs, strict=True):
+        reference = expected[name]
+        if result.shape != reference.shape or result.dtype != _numpy_dtype(dtype):
+            raise AssertionError(
+                f"{label} {name}: {result.shape}/{result.dtype} != {reference.shape}/{dtype}"
+            )
+        logits = name == "logits"
+        group = "logits" if logits else "KV cache"
+        totals[group] += result.size
+        result_flat, reference_flat = result.reshape(-1), reference.reshape(-1)
+        for start in range(0, result.size, VALIDATION_CHUNK_SIZE):
+            chunk = slice(start, start + VALIDATION_CHUNK_SIZE)
+            actual = result_flat[chunk].astype(np.float32, copy=False)
+            target = reference_flat[chunk].astype(np.float32, copy=False)
+            if allow_mismatch:
+                close = np.isclose(actual, target, rtol=rtol, atol=atol, equal_nan=True)
+                counts[group] += close.size - int(np.count_nonzero(close))
+            else:
+                np.testing.assert_allclose(
+                    actual,
+                    target,
+                    rtol=rtol,
+                    atol=atol,
+                    err_msg=f"{label} {name} (offset {start})",
+                )
+            if logits:
+                logit_error = np.maximum(logit_error, np.abs(actual - target).max())
+        if logits:
+            same_token = np.array_equal(
+                result[:, -1].argmax(axis=-1), reference[:, -1].argmax(axis=-1)
+            )
+    mismatch = {"counts": counts, "totals": totals, "same_token": same_token}
+    return float(logit_error), mismatch if any(counts.values()) else None
+
+
 def _measure_backend(
     backend,
     model,
@@ -271,7 +365,6 @@ def _measure_backend(
     verbose=0,
 ):
     runner_type = _OrtRunner if backend == "onnxruntime" else _CudaRunner
-    rtol, atol = TOLERANCES[dtype]
     results = {}
     mismatches = {}
     for phase in ("prefill", "decode"):
@@ -279,50 +372,35 @@ def _measure_backend(
         _progress(verbose, f"{label}: loading inputs")
         with np.load(directory / f"{phase}-inputs.npz", allow_pickle=False) as archive:
             feeds = {name: archive[name] for name in archive.files}
-        with np.load(directory / f"{phase}-expected.npz", allow_pickle=False) as archive:
-            expected = {name: archive[name] for name in archive.files}
-        names = list(expected)
-        _progress(verbose, f"{label}: initializing session and binding inputs", level=2)
-        started = perf_counter()
-        try:
-            runner = runner_type(model, feeds, names)
-            _progress(
-                verbose, f"{label}: session ready in {perf_counter() - started:.2f} s", level=2
+        with np.load(directory / f"{phase}-expected.npz", allow_pickle=False) as expected:
+            _progress(verbose, f"{label}: initializing session and binding inputs")
+            started = perf_counter()
+            try:
+                runner = runner_type(model, feeds, expected.files)
+                _progress(
+                    verbose,
+                    f"{label}: session ready in {perf_counter() - started:.2f} s",
+                    level=2,
+                )
+                first_run = f"warmup 1/{warmup} and validation" if warmup else "validation"
+                _progress(verbose, f"{label}: running forward pass for {first_run}")
+                if isinstance(runner, _CudaRunner):
+                    runner.run(verbose, label)
+                else:
+                    runner.run()
+            except Exception as error:
+                return {"unsupported": str(error).strip().splitlines()[0][:140]}
+            if backend == "onnx-light-cuda":
+                runner.check_kernels()
+            _progress(verbose, f"{label}: comparing logits and KV caches against the reference")
+            results[f"{phase}_error"], mismatch = _validate_outputs(
+                runner.outputs(), expected, label, dtype, allow_mismatch
             )
-            _progress(verbose, f"{label}: checking logits and KV caches against the reference")
-            runner.run()
-        except Exception as error:
-            return {"unsupported": str(error).strip().splitlines()[0][:140]}
-        if backend == "onnx-light-cuda":
-            runner.check_kernels()
-        counts = {"logits": 0, "KV cache": 0}
-        totals = {"logits": 0, "KV cache": 0}
-        for name, result in zip(names, runner.outputs(), strict=True):
-            reference = expected[name].astype(np.float32)
-            if result.shape != reference.shape or result.dtype != _numpy_dtype(dtype):
-                raise AssertionError(
-                    f"{label} {name}: {result.shape}/{result.dtype} != {reference.shape}/{dtype}"
-                )
-            result = result.astype(np.float32)
-            if allow_mismatch:
-                group = "logits" if name == "logits" else "KV cache"
-                close = np.isclose(result, reference, rtol=rtol, atol=atol, equal_nan=True)
-                counts[group] += close.size - int(np.count_nonzero(close))
-                totals[group] += close.size
-            else:
-                np.testing.assert_allclose(
-                    result, reference, rtol=rtol, atol=atol, err_msg=f"{label} {name}"
-                )
-            if name == "logits":
-                results[f"{phase}_error"] = float(np.abs(result - reference).max())
-                same_token = np.array_equal(
-                    result[:, -1].argmax(axis=-1), reference[:, -1].argmax(axis=-1)
-                )
-        if any(counts.values()):
-            mismatches[phase] = {"counts": counts, "totals": totals, "same_token": same_token}
         if warmup:
-            _progress(verbose, f"{label}: {warmup} warmup runs")
-        for index in range(warmup):
+            _progress(verbose, f"{label}: warmup 1/{warmup} complete", level=3)
+        if mismatch is not None:
+            mismatches[phase] = mismatch
+        for index in range(1, warmup):
             runner.run()
             _progress(verbose, f"{label}: warmup {index + 1}/{warmup} complete", level=3)
         _progress(verbose, f"{label}: {repeat} timed runs")
@@ -378,10 +456,7 @@ def main(argv=None):
         # Preparation and each timed backend have separate processes and CUDA contexts.
         _progress(args.verbose, "Preparing ONNX Runtime CUDA reference")
         started = perf_counter()
-        with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as pool:
-            pool.submit(
-                _prepare_inputs, model, directory, args.prompt_length, dtype, args.verbose
-            ).result()
+        _run_in_worker(_prepare_inputs, model, directory, args.prompt_length, dtype, args.verbose)
         _progress(args.verbose, f"Reference ready in {perf_counter() - started:.2f} s")
         input_shapes = {}
         for phase in ("prefill", "decode"):
@@ -391,18 +466,17 @@ def main(argv=None):
         for index, backend in enumerate(BACKENDS, 1):
             _progress(args.verbose, f"[{index}/{len(BACKENDS)}] Benchmarking {backend}")
             started = perf_counter()
-            with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as pool:
-                timings[backend] = pool.submit(
-                    _measure_backend,
-                    backend,
-                    model,
-                    directory,
-                    args.repeat,
-                    args.warmup,
-                    dtype,
-                    args.allow_mismatch,
-                    args.verbose,
-                ).result()
+            timings[backend] = _run_in_worker(
+                _measure_backend,
+                backend,
+                model,
+                directory,
+                args.repeat,
+                args.warmup,
+                dtype,
+                args.allow_mismatch,
+                args.verbose,
+            )
             if "unsupported" in timings[backend]:
                 _progress(
                     args.verbose,
@@ -452,4 +526,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        raise SystemExit(130) from None

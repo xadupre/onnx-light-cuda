@@ -1,5 +1,10 @@
+import os
+import selectors
+import signal
 import subprocess
 import sys
+import time
+from contextlib import suppress
 from pathlib import Path
 
 import numpy as np
@@ -7,7 +12,103 @@ import pytest
 from onnx_light.onnx import TensorProto, helper, numpy_helper, save
 
 import onnx_light_cuda as olc
-from tools_ol_cuda.benchmark_model import main
+from tools_ol_cuda.benchmark_model import (
+    VALIDATION_CHUNK_SIZE,
+    _CudaRunner,
+    _run_in_worker,
+    _validate_outputs,
+    main,
+)
+
+
+def _hold_worker():
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    print(os.getpid(), flush=True)
+    time.sleep(60)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Uses POSIX signals and pipe readiness")
+def test_interrupt_reaps_running_worker():
+    script = """\
+from tools_ol_cuda.benchmark_model import _run_in_worker
+from unittests.python.test_benchmark_model import _hold_worker
+try:
+    _run_in_worker(_hold_worker)
+except KeyboardInterrupt:
+    raise SystemExit(130) from None
+"""
+    worker_pid = None
+    with subprocess.Popen(
+        [sys.executable, "-c", script],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as process:
+        try:
+            assert process.stdout is not None
+            with selectors.DefaultSelector() as selector:
+                selector.register(process.stdout, selectors.EVENT_READ)
+                assert selector.select(timeout=15), "Worker did not start"
+            worker_pid = int(process.stdout.readline())
+            process.send_signal(signal.SIGINT)
+            _, stderr = process.communicate(timeout=10)
+            assert process.returncode == 130, stderr
+            with pytest.raises(ProcessLookupError):
+                os.kill(worker_pid, 0)
+            worker_pid = None
+        finally:
+            if process.poll() is None:
+                process.kill()
+            if worker_pid is not None:
+                with suppress(ProcessLookupError):
+                    os.kill(worker_pid, signal.SIGKILL)
+
+
+def test_worker_reports_abnormal_exit():
+    with pytest.raises(RuntimeError, match="exited with code 7 without returning a result"):
+        _run_in_worker(os._exit, 7)
+
+
+def test_validation_counts_mismatches_across_chunks(tmp_path):
+    logits = np.zeros((1, 2, VALIDATION_CHUNK_SIZE), dtype=np.float16)
+    actual = logits.copy()
+    actual[0, 0, 0] = 1
+    actual[0, 1, -1] = 2
+    cache = np.zeros(2, dtype=np.float16)
+    path = tmp_path / "expected.npz"
+    np.savez(path, logits=logits, cache=cache)
+    with np.load(path, allow_pickle=False) as expected:
+        error, mismatch = _validate_outputs([actual, cache], expected, "prefill", "float16", True)
+        assert error == 2
+        assert mismatch == {
+            "counts": {"logits": 2, "KV cache": 0},
+            "totals": {"logits": logits.size, "KV cache": cache.size},
+            "same_token": False,
+        }
+        actual[0, 0, 0] = 0
+        with pytest.raises(AssertionError, match=f"logits \\(offset {VALIDATION_CHUNK_SIZE}\\)"):
+            _validate_outputs([actual, cache], expected, "prefill", "float16", False)
+
+
+@pytest.mark.skipif(olc.device_count() == 0, reason="No CUDA device available")
+def test_cuda_runner_releases_intermediates(local_model):
+    model = local_model("float32")
+    keys = ("past_key_values.0.key", "past_key_values.0.value")
+    names = ["logits", "present.0.key", "present.0.value"]
+    feeds = {
+        "input_ids": np.array([[1, 2, 3]], dtype=np.int64),
+        "attention_mask": np.ones((1, 3), dtype=np.int64),
+        "position_ids": np.array([[0, 1, 2]], dtype=np.int64),
+        **{name: np.empty((1, 1, 0, 4), dtype=np.float32) for name in keys},
+    }
+    runner = _CudaRunner(model, feeds, names)
+    for _ in range(2):
+        runner.run()
+        assert not runner.context.has("hidden")
+        assert runner.arena.reserved_size == runner.arena.total_allocated_size
+    logits, key, value = runner.device_outputs()
+    assert tuple(logits.shape) == (1, 3, 4)
+    assert tuple(key.shape) == tuple(value.shape) == (1, 1, 3, 4)
 
 
 @pytest.fixture
@@ -131,6 +232,10 @@ def test_forward_cli_progress(local_model, run_benchmark, flags):
     if not flags:
         assert "Reference: running decode" in result.stderr
         assert "[2/2] Benchmarking onnx-light-cuda" in result.stderr
+        for phase in ("prefill", "decode"):
+            label = f"onnx-light-cuda {phase}:"
+            assert f"{label} running forward pass for warmup 1/1 and validation" in result.stderr
+            assert f"{label} comparing logits and KV caches" in result.stderr
 
 
 def test_forward_rejects_dtype(capsys):
@@ -141,5 +246,6 @@ def test_forward_rejects_dtype(capsys):
 
 def test_forward_without_position_ids(local_model, run_benchmark):
     model = local_model("float16", with_position_ids=False)
-    result = run_benchmark("benchmark_model", model, "--quiet")
+    result = run_benchmark("benchmark_model", model, "--quiet", "--warmup", "0")
     assert "Speedup (ORT / onnx-light-cuda)" in result.stdout
+    assert "0 warmups" in result.stdout
