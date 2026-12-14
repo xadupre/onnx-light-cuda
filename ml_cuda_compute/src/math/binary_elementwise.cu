@@ -65,7 +65,7 @@ template <typename T, typename E> __device__ T Power(T base, E exponent, int32_t
     // Converting an integral exponent to floating point can lose its parity.
     const bool odd = (static_cast<uint64_t>(exponent) & 1) != 0;
     const double magnitude = pow(fabs(static_cast<double>(base)), static_cast<double>(exponent));
-    return static_cast<T>(signbit(base) && odd ? -magnitude : magnitude);
+    return static_cast<T>(odd ? copysign(magnitude, static_cast<double>(base)) : magnitude);
   } else if constexpr (std::is_same_v<T, float>) {
     return powf(base, static_cast<float>(exponent));
   } else if constexpr (std::is_same_v<T, double>) {
