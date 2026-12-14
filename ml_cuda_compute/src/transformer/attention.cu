@@ -70,6 +70,7 @@ __global__ void SoftmaxKernel(float *scores, int64_t rows, int64_t total) {
     }
     largest = partial[0];
     __syncthreads();
+    __syncthreads();
     float sum = 0;
     for (int64_t t = threadIdx.x; t < total; t += blockDim.x) {
       float p = largest == -INFINITY ? 0.f : expf(scores[row * total + t] - largest);
@@ -125,6 +126,10 @@ __global__ void FusedAttentionKernel(const T *q, const T *k, const T *v, const v
         heads_first ? (b * heads + h) * sequence + s : (b * sequence + s) * heads + h;
     const int64_t kv_head = h / (heads / kv_heads);
     for (int64_t t = threadIdx.x; t < total; t += blockDim.x) {
+      if (causal && t > s + total - sequence) {
+        scores[t] = -INFINITY;
+        continue;
+      }
       float dot = 0.f;
       const int64_t k_row = (b * kv_heads + kv_head) * total + t;
       for (int64_t d = 0; d < width; ++d)
@@ -136,8 +141,6 @@ __global__ void FusedAttentionKernel(const T *q, const T *k, const T *v, const v
         dot += bool_mask ? (static_cast<const bool *>(mask)[mi] ? 0.f : -INFINITY)
                          : Read(static_cast<const T *>(mask), mi);
       }
-      if (causal && t > s + total - sequence)
-        dot = -INFINITY;
       scores[t] = dot;
     }
     __syncthreads();
@@ -167,12 +170,17 @@ __global__ void FusedAttentionKernel(const T *q, const T *k, const T *v, const v
       __syncthreads();
     }
     sum = partial[0];
+    if (sum != 0.f) {
+      for (int64_t t = threadIdx.x; t < total; t += blockDim.x)
+        scores[t] /= sum;
+    }
+    __syncthreads();
     for (int64_t d = threadIdx.x; d < value_width; d += blockDim.x) {
       float value = 0.f;
       if (sum != 0.f) {
         for (int64_t t = 0; t < total; ++t) {
           const int64_t value_row = (b * kv_heads + kv_head) * total + t;
-          value += (scores[t] / sum) * Read(v, value_row * value_width + d);
+          value += scores[t] * Read(v, value_row * value_width + d);
         }
       }
       const int64_t output_row =
@@ -205,8 +213,7 @@ void Attention(const void *q, const void *k, const void *v, const void *mask, bo
   int64_t rows = batch * heads * sequence, n = rows * total;
   if (!rows)
     return;
-  // Keep the staged path for prefill, where fused reductions accumulate more rounding drift.
-  if (sequence == 1 && total <= kMaxFusedAttentionKeys) {
+  if (UsesFusedAttention(total)) {
     DISPATCH((FusedAttentionKernel<<<static_cast<int>(std::min<int64_t>(rows, 4096)), kThreads,
                                      static_cast<size_t>(total) * sizeof(float)>>>(
         static_cast<const T *>(q), static_cast<const T *>(k), static_cast<const T *>(v), mask,

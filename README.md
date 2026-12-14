@@ -19,6 +19,11 @@ matrix multiplication, activations and tensor movement. Numerical kernels suppor
 **FLOAT16, FLOAT32 and BFLOAT16**, with FLOAT32 accumulation. `Abs` also supports
 DOUBLE and signed integers. Data inputs, intermediates and outputs stay on the GPU.
 
+Binary elementwise CUDA kernels cover arithmetic (`Add`, `Sub`, `Mul`, `Div`,
+`Pow`, `Mod`), comparisons, boolean logic, integer bitwise operations, and
+`PRelu`, `SwiGLU` and `GeGLU`. Supported input types depend on the operator;
+string tensors are not supported on the GPU.
+
 Current development version: **0.1.0**. See the [changelog](CHANGELOGS.md).
 
 ## Build from source
@@ -152,6 +157,12 @@ PYTHONPATH=$PWD:$PYTHONPATH python -m tools_ol_cuda.benchmark_model_generate /pa
 
 Both benchmarks print progress on stderr by default. `-v` adds session details,
 `-vv` adds per-run timings, and `--quiet` keeps only the final report on stdout.
+In the forward-pass benchmark, the first warmup also supplies the outputs for
+validation. If `--warmup 0` is set, validation still needs one untimed run.
+Ctrl+C stops the active benchmark worker.
+The CUDA runner releases intermediates at their last use and disables arena
+block retention. This prevents oversized cached blocks from inflating physical
+GPU memory use far beyond the live tensor sizes during long prefills.
 
 ### Transformer operator coverage
 
@@ -164,8 +175,8 @@ The initial transformer implementations cover the model's operator variants:
 `MatMul` takes a rank-2 right operand; `RotaryEmbedding` takes pre-gathered
 sin/cos caches; `Attention` supports rank-3/rank-4 Q/K/V, GQA, causal and
 boolean/additive masks, optional past caches and present-cache outputs.
-Softmax uses FLOAT32 and `softcap=0`. Prefill materializes its score matrix;
-single-token decode uses fused attention without a score-matrix allocation.
+Softmax uses FLOAT32 and `softcap=0`. At up to 8192 keys, prefill and decode use
+fused attention without allocating a full score matrix.
 
 ## C++
 
