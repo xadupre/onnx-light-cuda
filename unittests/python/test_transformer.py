@@ -126,6 +126,14 @@ class TestTransformer(unittest.TestCase):
                 (y,) = self.run_op("Add", {"a": a[:, :0], "b": b})
                 self.assertEqual(y.shape, (2, 0, 4))
 
+    def test_add_rejects_legacy_axis_broadcasting(self):
+        a = np.zeros((2, 2), dtype=np.float32)
+        b = np.array([10, 20], dtype=np.float32)
+        with self.assertRaisesRegex(ValueError, "Add requires ONNX opset 7 or later"):
+            self.run_op("Add", {"a": a, "b": b}, opset=6, broadcast=1, axis=0)
+        (y,) = self.run_op("Add", {"a": a, "b": b}, opset=7)
+        np.testing.assert_array_equal(y, [[10, 20], [10, 20]])
+
     def test_binary_arithmetic(self):
         for dtype in (*DTYPES, np.float64):
             a = np.array([[-5], [6]], dtype=dtype)
@@ -172,6 +180,25 @@ class TestTransformer(unittest.TestCase):
                 expected = reference(a, b)
                 np.testing.assert_array_equal(y, expected)
                 np.testing.assert_array_equal(np.signbit(y), np.signbit(expected))
+
+    def test_pow_preserves_large_integer_exponent_parity(self):
+        for base_type, exponent_type, limit in (
+            (np.float32, np.int32, 2**24),
+            (np.float64, np.int64, 2**53),
+        ):
+            with self.subTest(base_type=base_type, exponent_type=exponent_type):
+                a = np.array([[-1], [-0.0]], dtype=base_type)
+                b = np.array([limit, limit + 1, -(limit + 1)], dtype=exponent_type)
+                (y,) = self.run_op("Pow", {"a": a, "b": b})
+                expected = np.array([[1, -1, -1], [0, -0.0, -np.inf]], dtype=base_type)
+                np.testing.assert_array_equal(y, expected)
+                np.testing.assert_array_equal(np.signbit(y), np.signbit(expected))
+
+    def test_pow_preserves_int64_base_with_float_exponent_one(self):
+        a = np.array([[2**54 + 1], [np.iinfo(np.int64).max]], dtype=np.int64)
+        b = np.array([1.0, 0.0], dtype=np.float32)
+        (y,) = self.run_op("Pow", {"a": a, "b": b})
+        np.testing.assert_array_equal(y, np.column_stack((a, np.ones_like(a))))
 
     def test_binary_comparisons_and_logic(self):
         a = np.array([[2**63 - 2], [2**63 - 1]], dtype=np.uint64)

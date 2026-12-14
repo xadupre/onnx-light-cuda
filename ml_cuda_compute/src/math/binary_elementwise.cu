@@ -61,7 +61,12 @@ template <typename T> __device__ T Invalid(int32_t *error) {
 }
 
 template <typename T, typename E> __device__ T Power(T base, E exponent, int32_t *error) {
-  if constexpr (std::is_same_v<T, float>) {
+  if constexpr (std::is_floating_point_v<T> && kInteger<E>) {
+    // Converting an integral exponent to floating point can lose its parity.
+    const bool odd = (static_cast<uint64_t>(exponent) & 1) != 0;
+    const double magnitude = pow(fabs(static_cast<double>(base)), static_cast<double>(exponent));
+    return static_cast<T>(signbit(base) && odd ? -magnitude : magnitude);
+  } else if constexpr (std::is_same_v<T, float>) {
     return powf(base, static_cast<float>(exponent));
   } else if constexpr (std::is_same_v<T, double>) {
     return pow(base, static_cast<double>(exponent));
@@ -81,6 +86,8 @@ template <typename T, typename E> __device__ T Power(T base, E exponent, int32_t
     }
     return static_cast<T>(result);
   } else {
+    if (exponent == E{1})
+      return base;
     const double result = pow(static_cast<double>(base), static_cast<double>(exponent));
     constexpr double lower = static_cast<double>(kMinimum<T>);
     if (!(result >= lower && result < -lower))

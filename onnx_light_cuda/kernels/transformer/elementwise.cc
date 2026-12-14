@@ -51,7 +51,7 @@ struct BinarySpec {
   const char *name;
   BinaryOp op;
   unsigned types;
-  int64_t since = 0;
+  int64_t since = 7; // Earlier opsets use legacy axis-based broadcasting.
 };
 
 constexpr BinarySpec kBinarySpecs[] = {
@@ -98,7 +98,10 @@ public:
     const NodeProto &node = *node_;
     const int64_t opset = ctx_.opset.version;
     Require(sym::IsGPU(ctx.device()), node.op_type() + " requires a CUDA device context.");
-    Require(opset >= spec_.since, node.op_type() + " requires a newer ONNX opset.");
+    if (opset < spec_.since)
+      throw std::invalid_argument("onnx_light_cuda: " + node.op_type() + " requires ONNX opset " +
+                                  std::to_string(spec_.since) + " or later (got " +
+                                  std::to_string(opset) + ").");
     rt::RequireInputCount(node, 2);
     rt::RequireOutputCount(node, 1);
     const int device_index = sym::GPUIndex(ctx.device());
@@ -192,8 +195,7 @@ void RegisterBinaryElementwiseKernels(sym::Device device) {
     info.op_type = spec.name;
     info.device = device;
     info.kernel_name = "onnx_light_cuda::" + info.op_type;
-    if (spec.since)
-      info.since_version = spec.since;
+    info.since_version = spec.since;
     for (const BinaryDtype &type : kBinaryDtypes) {
       if (type.mask & spec.types)
         info.types.push_back(type.onnx);
