@@ -80,6 +80,18 @@ inline void RequireCudaMemory(const Tensor &tensor) {
     ml_cuda_compute::RequireDevicePointer(sym::GPUIndex(tensor.device()), tensor.device_data());
 }
 
+inline const Tensor &DeviceInput(const NodeProto &node, const rt::RuntimeContext &ctx, int index) {
+  const Tensor &x = rt::GetInput(node, index, ctx);
+  Require(x.is_device_resident() && x.device() == ctx.device(),
+          node.op_type() + " input " + std::to_string(index) +
+              " must reside on the context's GPU.");
+  int64_t count = Count(x.shape);
+  Require(x.size_bytes() == rt::PackedByteSize(x.data_type, count),
+          node.op_type() + " input buffer does not match its shape and data type.");
+  RequireCudaMemory(x);
+  return x;
+}
+
 inline Tensor Output(rt::RuntimeContext &ctx, int slot, int32_t type, const Shape &shape) {
   Tensor tensor = ctx.MakeOutputTensor(slot, type, shape, rt::PackedByteSize(type, Count(shape)));
   RequireCudaMemory(tensor);
@@ -132,8 +144,8 @@ public:
       RunTranspose(ctx);
     else if (op == "MatMul" || op == "MatMulTransposedB")
       RunMatMul(ctx);
-    else if (op == "Mul" || op == "Sigmoid")
-      RunElementwise(ctx);
+    else if (op == "Sigmoid")
+      RunSigmoid(ctx);
     else if (op == "RMSNormalization" || op == "SkipSimplifiedLayerNormalization")
       RunRMS(ctx);
     else if (op == "RotaryEmbedding")
@@ -146,15 +158,7 @@ public:
 
 private:
   const Tensor &Input(rt::RuntimeContext &ctx, int index) const {
-    const Tensor &x = rt::GetInput(*node_, index, ctx);
-    Require(x.is_device_resident() && x.device() == ctx.device(),
-            node_->op_type() + " input " + std::to_string(index) +
-                " must reside on the context's GPU.");
-    int64_t count = Count(x.shape);
-    Require(x.size_bytes() == rt::PackedByteSize(x.data_type, count),
-            node_->op_type() + " input buffer does not match its shape and data type.");
-    RequireCudaMemory(x);
-    return x;
+    return DeviceInput(*node_, ctx, index);
   }
 
   const Tensor *Optional(rt::RuntimeContext &ctx, int index) const {
@@ -180,7 +184,7 @@ private:
   void RunExpand(rt::RuntimeContext &ctx);
   void RunTranspose(rt::RuntimeContext &ctx);
   void RunMatMul(rt::RuntimeContext &ctx);
-  void RunElementwise(rt::RuntimeContext &ctx);
+  void RunSigmoid(rt::RuntimeContext &ctx);
   void RunRMS(rt::RuntimeContext &ctx);
   void RunRotary(rt::RuntimeContext &ctx);
   void RunAttention(rt::RuntimeContext &ctx);

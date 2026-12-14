@@ -7,8 +7,9 @@
 namespace onnx_light_cuda {
 using namespace transformer;
 void RegisterTransformerKernels(sym::Device device) {
+  RegisterBinaryElementwiseKernels(device);
   for (const char *name :
-       {"Attention", "Cast", "Concat", "Expand", "Gather", "MatMul", "Mul", "RMSNormalization",
+       {"Attention", "Cast", "Concat", "Expand", "Gather", "MatMul", "RMSNormalization",
         "RotaryEmbedding", "Sigmoid", "SkipSimplifiedLayerNormalization", "Transpose"}) {
     KernelRegistration info;
     info.domain = std::string(name) == "SkipSimplifiedLayerNormalization" ? "com.microsoft" : "";

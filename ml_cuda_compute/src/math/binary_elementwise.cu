@@ -1,0 +1,369 @@
+// Copyright (c) ONNX Project Contributors
+//
+// SPDX-License-Identifier: Apache-2.0
+
+#include "kernel_common.cuh"
+#include "ml_cuda_compute/math/add.h"
+#include "ml_cuda_compute/math/binary_elementwise.h"
+#include "ml_cuda_compute/math/mul.h"
+
+#include <limits>
+#include <stdexcept>
+#include <type_traits>
+
+namespace ml_cuda_compute {
+using namespace kernel_detail;
+namespace {
+
+template <typename T> struct TypeTag {
+  using type = T;
+};
+
+template <typename F> void DispatchType(BinaryType type, F launch) {
+#define BINARY_TYPE_CASE(name, type)                                                               \
+  case BinaryType::name:                                                                           \
+    return launch(TypeTag<type>{})
+  switch (type) {
+    BINARY_TYPE_CASE(Float16, __half);
+    BINARY_TYPE_CASE(Float32, float);
+    BINARY_TYPE_CASE(Float64, double);
+    BINARY_TYPE_CASE(BFloat16, __nv_bfloat16);
+    BINARY_TYPE_CASE(Int8, int8_t);
+    BINARY_TYPE_CASE(Int16, int16_t);
+    BINARY_TYPE_CASE(Int32, int32_t);
+    BINARY_TYPE_CASE(Int64, int64_t);
+    BINARY_TYPE_CASE(UInt8, uint8_t);
+    BINARY_TYPE_CASE(UInt16, uint16_t);
+    BINARY_TYPE_CASE(UInt32, uint32_t);
+    BINARY_TYPE_CASE(UInt64, uint64_t);
+    BINARY_TYPE_CASE(Bool, bool);
+  }
+#undef BINARY_TYPE_CASE
+  throw std::invalid_argument("Unknown CUDA binary element type.");
+}
+
+template <typename T>
+constexpr bool kLowPrecision = std::is_same_v<T, __half> || std::is_same_v<T, __nv_bfloat16>;
+template <typename T> constexpr bool kInteger = std::is_integral_v<T> && !std::is_same_v<T, bool>;
+template <typename T> constexpr T kMinimum = std::numeric_limits<T>::min();
+template <typename T> using ComputeType = std::conditional_t<kLowPrecision<T>, float, T>;
+template <typename T> using Unsigned = std::conditional_t<sizeof(T) <= 4, uint32_t, uint64_t>;
+
+template <typename T> __device__ bool Negative(T value) {
+  if constexpr (std::is_signed_v<T>)
+    return value < 0;
+  return false;
+}
+
+template <typename T> __device__ T Invalid(int32_t *error) {
+  atomicExch(error, 1);
+  return T{};
+}
+
+template <typename T, typename E> __device__ T Power(T base, E exponent, int32_t *error) {
+  if constexpr (std::is_same_v<T, float>) {
+    return powf(base, static_cast<float>(exponent));
+  } else if constexpr (std::is_same_v<T, double>) {
+    return pow(base, static_cast<double>(exponent));
+  } else if constexpr (kInteger<E>) {
+    const uint64_t magnitude = static_cast<uint64_t>(exponent);
+    if (Negative(exponent)) {
+      if (base == 0)
+        return Invalid<T>(error);
+      return base == 1 ? T{1} : base == -1 ? (magnitude & 1 ? T{-1} : T{1}) : T{0};
+    }
+    // Keep integer powers exact, including the low bits after overflow.
+    Unsigned<T> result = 1, factor = static_cast<Unsigned<T>>(base);
+    for (uint64_t n = magnitude; n != 0; n >>= 1) {
+      if (n & 1)
+        result *= factor;
+      factor *= factor;
+    }
+    return static_cast<T>(result);
+  } else {
+    const double result = pow(static_cast<double>(base), static_cast<double>(exponent));
+    constexpr double lower = static_cast<double>(kMinimum<T>);
+    if (!(result >= lower && result < -lower))
+      return Invalid<T>(error);
+    return static_cast<T>(result);
+  }
+}
+
+template <BinaryOp op, typename T> __device__ T Arithmetic(T a, T b, int32_t *error) {
+  if constexpr (op == BinaryOp::Add || op == BinaryOp::Sub || op == BinaryOp::Mul) {
+    using U = std::conditional_t<kInteger<T>, Unsigned<T>, T>;
+    const U x = static_cast<U>(a), y = static_cast<U>(b);
+    if constexpr (op == BinaryOp::Add)
+      return static_cast<T>(x + y);
+    if constexpr (op == BinaryOp::Sub)
+      return static_cast<T>(x - y);
+    return static_cast<T>(x * y);
+  } else if constexpr (op == BinaryOp::PRelu) {
+    return Negative(a) ? Arithmetic<BinaryOp::Mul>(a, b, error) : a;
+  } else if constexpr (kInteger<T>) {
+    if (b == 0)
+      return Invalid<T>(error);
+    if constexpr (std::is_signed_v<T>) {
+      if (a == kMinimum<T> && b == -1) {
+        if constexpr (op == BinaryOp::Div)
+          return Invalid<T>(error);
+        return 0;
+      }
+    }
+    if constexpr (op == BinaryOp::Div) {
+      return static_cast<T>(a / b);
+    } else {
+      const T r = static_cast<T>(a % b);
+      if constexpr (op == BinaryOp::Mod && std::is_signed_v<T>)
+        return r && (Negative(r) != Negative(b)) ? static_cast<T>(r + b) : r;
+      return r;
+    }
+  } else if constexpr (op == BinaryOp::Div) {
+    return a / b;
+  } else {
+    const T r = fmod(a, b);
+    if constexpr (op == BinaryOp::Mod) {
+      if (r == 0)
+        return copysign(T{0}, b);
+      return (r < 0) != (b < 0) ? r + b : r;
+    }
+    return r;
+  }
+}
+
+template <BinaryOp op, typename T> __device__ T Bitwise(T a, T b) {
+  if constexpr (op == BinaryOp::BitwiseAnd) {
+    return static_cast<T>(a & b);
+  } else if constexpr (op == BinaryOp::BitwiseOr) {
+    return static_cast<T>(a | b);
+  } else if constexpr (op == BinaryOp::BitwiseXor) {
+    return static_cast<T>(a ^ b);
+  } else {
+    const bool sign_fill = op == BinaryOp::ShiftRight && Negative(a);
+    if (static_cast<Unsigned<T>>(b) >= sizeof(T) * 8)
+      return sign_fill ? static_cast<T>(-1) : T{0};
+    const auto bits = static_cast<Unsigned<T>>(a);
+    if constexpr (op == BinaryOp::ShiftLeft)
+      return static_cast<T>(bits << b);
+    return static_cast<T>(sign_fill ? ~(~bits >> b) : bits >> b);
+  }
+}
+
+template <typename Storage, typename T> __device__ T Round(T value) {
+  return static_cast<T>(static_cast<Storage>(value));
+}
+
+template <BinaryOp op, typename Storage, typename T> __device__ T Gated(T a, T b, float alpha) {
+  if constexpr (op == BinaryOp::SwiGLU) {
+    const T scaled = Round<Storage>(Round<Storage>(static_cast<T>(alpha)) * a);
+    const T sigmoid = Round<Storage>(T{1} / (T{1} + exp(-scaled)));
+    return Round<Storage>(a * sigmoid) * b;
+  }
+  if constexpr (op == BinaryOp::GeGLUTanh) {
+    return (T{0.5} * a *
+            (T{1} + tanh(static_cast<T>(0.7978845608028654) *
+                         (a + static_cast<T>(0.044715) * a * a * a)))) *
+           b;
+  }
+  return (T{0.5} * a * (T{1} + erf(a * static_cast<T>(0.7071067811865475)))) * b;
+}
+
+constexpr bool Comparison(BinaryOp op) {
+  return op == BinaryOp::Equal || op == BinaryOp::Less || op == BinaryOp::LessOrEqual ||
+         op == BinaryOp::Greater || op == BinaryOp::GreaterOrEqual;
+}
+
+template <BinaryOp op, typename Storage, typename L, typename R>
+__device__ auto Evaluate(L a, R b, int32_t *error, float alpha) {
+  if constexpr (op == BinaryOp::Equal || op == BinaryOp::Xor)
+    return op == BinaryOp::Equal ? a == b : a != b;
+  else if constexpr (op == BinaryOp::Less)
+    return a < b;
+  else if constexpr (op == BinaryOp::LessOrEqual)
+    return a <= b;
+  else if constexpr (op == BinaryOp::Greater)
+    return a > b;
+  else if constexpr (op == BinaryOp::GreaterOrEqual)
+    return a >= b;
+  else if constexpr (op == BinaryOp::And)
+    return a && b;
+  else if constexpr (op == BinaryOp::Or)
+    return a || b;
+  else if constexpr (op == BinaryOp::Pow)
+    return Power(a, b, error);
+  else if constexpr (op == BinaryOp::BitwiseAnd || op == BinaryOp::BitwiseOr ||
+                     op == BinaryOp::BitwiseXor || op == BinaryOp::ShiftLeft ||
+                     op == BinaryOp::ShiftRight)
+    return Bitwise<op>(a, b);
+  else if constexpr (op == BinaryOp::SwiGLU || op == BinaryOp::GeGLU || op == BinaryOp::GeGLUTanh)
+    return Gated<op, Storage>(a, b, alpha);
+  else
+    return Arithmetic<op>(a, b, error);
+}
+
+// A dense input needs no index decomposition. A scalar uses offset zero.
+int LayoutMode(const BroadcastLayout &layout) {
+  bool dense = true, scalar = true;
+  int64_t stride = 1;
+  for (int d = layout.rank - 1; d >= 0; --d) {
+    if (layout.dims[d] != 1) {
+      dense &= layout.strides[d] == stride;
+      scalar &= layout.strides[d] == 0;
+    }
+    stride *= layout.dims[d];
+  }
+  return dense ? 1 : scalar ? 0 : -1;
+}
+
+template <BinaryOp op, typename L, typename R, typename Y>
+__global__ void BinaryKernel(const L *a, const R *b, Y *y, int64_t n, BroadcastLayout la,
+                             BroadcastLayout lb, int am, int bm, int32_t *error, float alpha) {
+  for (int64_t i = int64_t(blockIdx.x) * blockDim.x + threadIdx.x; i < n;
+       i += int64_t(blockDim.x) * gridDim.x) {
+    const auto lhs = static_cast<ComputeType<L>>(a[am < 0 ? Offset(i, la) : am * i]);
+    const auto rhs = static_cast<ComputeType<R>>(b[bm < 0 ? Offset(i, lb) : bm * i]);
+    y[i] = static_cast<Y>(Evaluate<op, L>(lhs, rhs, error, alpha));
+  }
+}
+
+struct Arguments {
+  const void *a;
+  const void *b;
+  void *y;
+  int64_t count;
+  BroadcastLayout la;
+  BroadcastLayout lb;
+  int32_t *error;
+  float alpha;
+
+  template <BinaryOp op, typename L, typename R = L> void Launch() const {
+    using Y = std::conditional_t<Comparison(op), bool, L>;
+    if (!count)
+      return;
+    BinaryKernel<op><<<Blocks(count), kThreads>>>(
+        static_cast<const L *>(a), static_cast<const R *>(b), static_cast<Y *>(y), count, la, lb,
+        LayoutMode(la), LayoutMode(lb), error, alpha);
+  }
+};
+
+enum class TypeGroup { Numeric, Integer, Bool, Equality, Float, PRelu };
+
+template <BinaryOp op, TypeGroup group> void LaunchSame(BinaryType type, const Arguments &args) {
+  DispatchType(type, [&](auto tag) {
+    using T = typename decltype(tag)::type;
+    constexpr bool real = std::is_floating_point_v<T> || kLowPrecision<T>;
+    if constexpr ((group == TypeGroup::Numeric && (real || kInteger<T>)) ||
+                  (group == TypeGroup::Integer && kInteger<T>) ||
+                  (group == TypeGroup::Bool && std::is_same_v<T, bool>) ||
+                  group == TypeGroup::Equality || (group == TypeGroup::Float && real) ||
+                  (group == TypeGroup::PRelu && (real || (kInteger<T> && sizeof(T) >= 4)))) {
+      args.Launch<op, T>();
+    } else {
+      throw std::invalid_argument("Unsupported CUDA binary operand type.");
+    }
+  });
+}
+
+BinaryType FromFloatType(ScalarType type) {
+  switch (type) {
+  case ScalarType::Float16:
+    return BinaryType::Float16;
+  case ScalarType::Float32:
+    return BinaryType::Float32;
+  case ScalarType::BFloat16:
+    return BinaryType::BFloat16;
+  }
+  throw std::invalid_argument("Unknown CUDA floating point type.");
+}
+
+} // namespace
+
+bool IsInteger(BinaryType type) { return type >= BinaryType::Int8 && type <= BinaryType::UInt64; }
+
+bool IsComparison(BinaryOp op) { return Comparison(op); }
+
+bool BinaryNeedsErrorBuffer(BinaryOp op, BinaryType lhs_type) {
+  return IsInteger(lhs_type) && (op == BinaryOp::Div || op == BinaryOp::Mod ||
+                                 op == BinaryOp::Fmod || op == BinaryOp::Pow);
+}
+
+void BinaryElementwise(BinaryOp op, BinaryType lhs_type, BinaryType rhs_type, const void *lhs,
+                       const void *rhs, void *output, int64_t count, BroadcastLayout lhs_layout,
+                       BroadcastLayout rhs_layout, int32_t *error, float alpha) {
+  if (op != BinaryOp::Pow && lhs_type != rhs_type)
+    throw std::invalid_argument("CUDA binary operand types must match except for Pow.");
+  if (BinaryNeedsErrorBuffer(op, lhs_type)) {
+    if (!error)
+      throw std::invalid_argument("Checked CUDA binary operation requires an error buffer.");
+    detail::Check(cudaMemset(error, 0, sizeof(*error)), "binary elementwise validation");
+  }
+  const Arguments args{lhs, rhs, output, count, lhs_layout, rhs_layout, error, alpha};
+  const char *name = nullptr;
+#define BINARY_OP_CASE(op, group)                                                                  \
+  case BinaryOp::op:                                                                               \
+    LaunchSame<BinaryOp::op, TypeGroup::group>(lhs_type, args);                                    \
+    name = #op;                                                                                    \
+    break
+  switch (op) {
+    BINARY_OP_CASE(Add, Numeric);
+    BINARY_OP_CASE(Sub, Numeric);
+    BINARY_OP_CASE(Mul, Numeric);
+    BINARY_OP_CASE(Div, Numeric);
+    BINARY_OP_CASE(Mod, Numeric);
+    BINARY_OP_CASE(Fmod, Numeric);
+    BINARY_OP_CASE(PRelu, PRelu);
+    BINARY_OP_CASE(Equal, Equality);
+    BINARY_OP_CASE(Less, Numeric);
+    BINARY_OP_CASE(LessOrEqual, Numeric);
+    BINARY_OP_CASE(Greater, Numeric);
+    BINARY_OP_CASE(GreaterOrEqual, Numeric);
+    BINARY_OP_CASE(And, Bool);
+    BINARY_OP_CASE(Or, Bool);
+    BINARY_OP_CASE(Xor, Bool);
+    BINARY_OP_CASE(BitwiseAnd, Integer);
+    BINARY_OP_CASE(BitwiseOr, Integer);
+    BINARY_OP_CASE(BitwiseXor, Integer);
+    BINARY_OP_CASE(ShiftLeft, Integer);
+    BINARY_OP_CASE(ShiftRight, Integer);
+    BINARY_OP_CASE(SwiGLU, Float);
+    BINARY_OP_CASE(GeGLU, Float);
+    BINARY_OP_CASE(GeGLUTanh, Float);
+  case BinaryOp::Pow:
+    DispatchType(lhs_type, [&](auto lhs_tag) {
+      using L = typename decltype(lhs_tag)::type;
+      if constexpr (std::is_floating_point_v<L> || kLowPrecision<L> || std::is_same_v<L, int32_t> ||
+                    std::is_same_v<L, int64_t>) {
+        DispatchType(rhs_type, [&](auto rhs_tag) {
+          using R = typename decltype(rhs_tag)::type;
+          if constexpr (!std::is_same_v<R, bool>)
+            args.Launch<BinaryOp::Pow, L, R>();
+          else
+            throw std::invalid_argument("Unsupported CUDA Pow exponent type.");
+        });
+      } else {
+        throw std::invalid_argument("Unsupported CUDA Pow base type.");
+      }
+    });
+    name = "Pow";
+    break;
+  }
+#undef BINARY_OP_CASE
+  if (!name)
+    throw std::invalid_argument("Unknown CUDA binary operation.");
+  if (count)
+    detail::Check(cudaGetLastError(), name);
+}
+
+void Add(const void *a, const void *b, void *y, ScalarType type, int64_t count, BroadcastLayout la,
+         BroadcastLayout lb) {
+  const auto dtype = FromFloatType(type);
+  BinaryElementwise(BinaryOp::Add, dtype, dtype, a, b, y, count, la, lb);
+}
+
+void Multiply(const void *a, const void *b, void *y, ScalarType type, int64_t count,
+              BroadcastLayout la, BroadcastLayout lb) {
+  const auto dtype = FromFloatType(type);
+  BinaryElementwise(BinaryOp::Mul, dtype, dtype, a, b, y, count, la, lb);
+}
+
+} // namespace ml_cuda_compute

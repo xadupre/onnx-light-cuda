@@ -19,6 +19,11 @@ matrix multiplication, activations and tensor movement. Numerical kernels suppor
 **FLOAT16, FLOAT32 and BFLOAT16**, with FLOAT32 accumulation. `Abs` also supports
 DOUBLE and signed integers. Data inputs, intermediates and outputs stay on the GPU.
 
+Binary elementwise CUDA kernels cover arithmetic (`Add`, `Sub`, `Mul`, `Div`,
+`Pow`, `Mod`), comparisons, boolean logic, integer bitwise operations, and
+`PRelu`, `SwiGLU` and `GeGLU`. Supported input types depend on the operator;
+string tensors are not supported on the GPU.
+
 Current development version: **0.1.0**. See the [changelog](CHANGELOGS.md).
 
 ## Build from source

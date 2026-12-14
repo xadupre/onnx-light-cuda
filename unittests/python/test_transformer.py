@@ -19,9 +19,11 @@ DTYPES = (np.float16, np.float32, ml_dtypes.bfloat16)
 
 @unittest.skipIf(olc.device_count() == 0, "No CUDA device available.")
 class TestTransformer(unittest.TestCase):
-    def run_op(self, op, feeds, outputs=("y",), domain="", host=(), device_index=0, **attrs):
+    def run_op(
+        self, op, feeds, outputs=("y",), domain="", host=(), device_index=0, opset=24, **attrs
+    ):
         context = olc.make_runtime_context(
-            device_index=device_index, opset=24, allow_host_tensors=True
+            device_index=device_index, opset=opset, allow_host_tensors=True
         )
         olc.set_kernel_usage_recording(context, True)
         inputs = [
@@ -33,7 +35,7 @@ class TestTransformer(unittest.TestCase):
         model = helper.make_model(
             graph,
             opset_imports=[
-                helper.make_opsetid("", 24),
+                helper.make_opsetid("", opset),
                 helper.make_opsetid("com.microsoft", 1),
                 helper.make_opsetid("onnx_light_cuda", 1),
             ],
@@ -112,6 +114,115 @@ class TestTransformer(unittest.TestCase):
                 self.close(y, x.astype(np.float32) * b.astype(np.float32), dtype)
                 (y,) = self.run_op("Mul", {"a": np.empty((0, 4), dtype=dtype), "b": b})
                 self.assertEqual(y.shape, (0, 4))
+
+    def test_broadcast_add(self):
+        for dtype in DTYPES:
+            with self.subTest(dtype=dtype):
+                a = np.arange(6).reshape(2, 3, 1).astype(dtype)
+                b = np.array([0.5, -1, 0, 2], dtype=dtype)
+                (y,) = self.run_op("Add", {"a": a, "b": b}, domain="ai.onnx")
+                np.testing.assert_array_equal(y, a.astype("float32") + b.astype("float32"))
+                self.assertEqual(y.dtype, np.dtype(dtype))
+                (y,) = self.run_op("Add", {"a": a[:, :0], "b": b})
+                self.assertEqual(y.shape, (2, 0, 4))
+
+    def test_binary_arithmetic(self):
+        for dtype in (*DTYPES, np.float64):
+            a = np.array([[-5], [6]], dtype=dtype)
+            b = np.array([-3, 2], dtype=dtype)
+            for name, result in (
+                ("Sub", [[-2, -7], [9, 4]]),
+                ("Div", [[5 / 3, -2.5], [-2, 3]]),
+                ("PRelu", [[15, -10], [6, 6]]),
+            ):
+                with self.subTest(op=name, dtype=dtype):
+                    left = np.broadcast_to(a, (2, 2)) if name == "PRelu" else a
+                    (y,) = self.run_op(name, {"a": left, "b": b})
+                    if dtype == np.float64:
+                        np.testing.assert_array_equal(y, np.asarray(result, dtype=dtype))
+                    else:
+                        self.close(y, np.array(result), dtype)
+        a = np.array([[-5], [7]], dtype=np.int64)
+        b = np.array([-3, 2], dtype=np.int64)
+        (y,) = self.run_op("Div", {"a": a, "b": b})
+        np.testing.assert_array_equal(y, [[1, -2], [-2, 3]])
+        (y,) = self.run_op("Mod", {"a": a, "b": b})
+        np.testing.assert_array_equal(y, np.mod(a, b))
+        (y,) = self.run_op("Mod", {"a": a, "b": b}, fmod=1)
+        np.testing.assert_array_equal(y, np.fmod(a, b))
+        for name in ("Div", "Mod"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "zero divisor"):
+                self.run_op(name, {"a": a, "b": np.zeros_like(b)})
+
+    def test_binary_mixed_pow_and_floating_mod(self):
+        a = np.array([[2**54 + 1], [-3]], dtype=np.int64)
+        b = np.array([0, 1, 2], dtype=np.uint8)
+        (y,) = self.run_op("Pow", {"a": a, "b": b})
+        np.testing.assert_array_equal(y, np.power(a, b))
+        self.assertEqual(y.dtype, a.dtype)
+        a = np.array([2, 9], dtype=np.float64)
+        b = np.array([[0.5], [2]], dtype=np.float16)
+        (y,) = self.run_op("Pow", {"a": a, "b": b})
+        np.testing.assert_allclose(y, np.power(a, b), rtol=1e-14)
+        a = np.array([[-3.5], [-0.0], [1]], dtype=np.float32)
+        b = np.array([-2, 2, np.inf], dtype=np.float32)
+        for opset, fmod, reference in ((24, 1, np.fmod), (28, 0, np.mod)):
+            with self.subTest(opset=opset, fmod=fmod):
+                (y,) = self.run_op("Mod", {"a": a, "b": b}, opset=opset, fmod=fmod)
+                expected = reference(a, b)
+                np.testing.assert_array_equal(y, expected)
+                np.testing.assert_array_equal(np.signbit(y), np.signbit(expected))
+
+    def test_binary_comparisons_and_logic(self):
+        a = np.array([[2**63 - 2], [2**63 - 1]], dtype=np.uint64)
+        b = np.array([2**63 - 2, 2**63 - 1], dtype=np.uint64)
+        for op, reference in (
+            ("Equal", np.equal),
+            ("Less", np.less),
+            ("LessOrEqual", np.less_equal),
+            ("Greater", np.greater),
+            ("GreaterOrEqual", np.greater_equal),
+        ):
+            with self.subTest(op=op):
+                (y,) = self.run_op(op, {"a": a, "b": b})
+                self.assertEqual(y.dtype, np.dtype(bool))
+                np.testing.assert_array_equal(y, reference(a, b))
+        a = np.array([[False], [True]])
+        b = np.array([False, True])
+        for op, reference in (
+            ("And", np.logical_and),
+            ("Or", np.logical_or),
+            ("Xor", np.logical_xor),
+        ):
+            with self.subTest(op=op):
+                (y,) = self.run_op(op, {"a": a, "b": b})
+                np.testing.assert_array_equal(y, reference(a, b))
+
+    def test_binary_bitwise_and_gated(self):
+        a = np.array([[-128], [63]], dtype=np.int8)
+        b = np.array([1, 2, 8, -1], dtype=np.int8)
+        for op, reference in (
+            ("BitwiseAnd", np.bitwise_and),
+            ("BitwiseOr", np.bitwise_or),
+            ("BitwiseXor", np.bitwise_xor),
+        ):
+            with self.subTest(op=op):
+                (y,) = self.run_op(op, {"a": a, "b": b})
+                np.testing.assert_array_equal(y, reference(a, b))
+        for direction, expected in (
+            ("RIGHT", [[-64, -32, -1, -1], [31, 15, 0, 0]]),
+            ("LEFT", [[0, 0, 0, 0], [126, -4, 0, 0]]),
+        ):
+            with self.subTest(direction=direction):
+                (y,) = self.run_op("BitShift", {"a": a, "b": b}, direction=direction, opset=28)
+                np.testing.assert_array_equal(y, expected)
+        a = np.array([-1, 0, 2], dtype=np.float32)
+        b = np.array([2, 3, -1], dtype=np.float32)
+        (y,) = self.run_op("SwiGLU", {"a": a, "b": b}, alpha=0.5, opset=28)
+        np.testing.assert_allclose(y, (a / (1 + np.exp(-0.5 * a))) * b, rtol=2e-6)
+        (y,) = self.run_op("GeGLU", {"a": a, "b": b}, approximate="tanh", opset=29)
+        expected = 0.5 * a * (1 + np.tanh(np.sqrt(2 / np.pi) * (a + 0.044715 * a**3))) * b
+        np.testing.assert_allclose(y, expected, rtol=2e-6)
 
     def test_gather_transpose_expand(self):
         indices = np.array([[2, -1], [0, 1]], dtype=np.int64)
