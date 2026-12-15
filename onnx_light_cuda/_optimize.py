@@ -26,8 +26,7 @@ def _count_consumers(graph):
 
 def _is_onnx_node(node, op_type, inputs):
     return (
-        node is not None
-        and node.domain in ("", "ai.onnx")
+        node.domain in ("", "ai.onnx")
         and node.op_type == op_type
         and len(node.input) == inputs
         and len(node.output) == 1
@@ -40,13 +39,14 @@ def _fuse_swiglu(node, producers, consumers, removed):
     left, right = node.input
     for silu_output, up in ((left, right), (right, left)):
         silu = producers.get(silu_output)
-        if consumers.get(silu_output) != 1 or not _is_onnx_node(silu, "Mul", 2):
+        if silu is None or consumers.get(silu_output) != 1 or not _is_onnx_node(silu, "Mul", 2):
             continue
         a, b = silu.input
         for sigmoid_output, gate in ((a, b), (b, a)):
             sigmoid = producers.get(sigmoid_output)
             if (
-                consumers.get(sigmoid_output) == 1
+                sigmoid is not None
+                and consumers.get(sigmoid_output) == 1
                 and _is_onnx_node(sigmoid, "Sigmoid", 1)
                 and sigmoid.input[0] == gate
             ):
@@ -153,7 +153,8 @@ def optimize_model_for_cuda(model, *, last_token_logits=False):
             continue
         transpose = producers.get(node.input[1])
         if (
-            not _is_onnx_node(transpose, "Transpose", 1)
+            transpose is None
+            or not _is_onnx_node(transpose, "Transpose", 1)
             or consumers.get(node.input[1]) != 1
             or node.input[1] in graph_outputs
             or transpose.input[0] not in initializers

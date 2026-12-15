@@ -11,6 +11,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -26,7 +27,7 @@ namespace sym_ns = ONNX_LIGHT_NAMESPACE::core::symbolic;
 TEST(OnnxLightCudaRegisterKernels, InventoryListsAbs) {
   const std::vector<onnx_light_cuda::KernelRegistration> records =
       onnx_light_cuda::CollectRegisteredKernels();
-  ASSERT_EQ(records.size(), 34u);
+  ASSERT_EQ(records.size(), 35u);
   const onnx_light_cuda::KernelRegistration &abs = records[0];
   EXPECT_EQ(abs.domain, "ai.onnx");
   EXPECT_EQ(abs.op_type, "Abs");
@@ -37,16 +38,25 @@ TEST(OnnxLightCudaRegisterKernels, InventoryListsAbs) {
   EXPECT_FALSE(abs.until_version.has_value());
 }
 
+TEST(OnnxLightCudaRegisterKernels, InventoryListsCudaSwiGLU) {
+  const auto records = onnx_light_cuda::CollectRegisteredKernels();
+  const auto kernel = std::find_if(records.begin(), records.end(), [](const auto &record) {
+    return record.domain == "onnx_light_cuda" && record.op_type == "SwiGLU";
+  });
+  ASSERT_NE(kernel, records.end());
+  EXPECT_EQ(kernel->since_version, 1);
+}
+
 TEST(OnnxLightCudaRegisterKernels, InventoryFollowsRequestedDevice) {
   const auto records = onnx_light_cuda::CollectRegisteredKernels(sym_ns::MakeGPUDevice(3));
-  ASSERT_EQ(records.size(), 34u);
+  ASSERT_EQ(records.size(), 35u);
   for (const auto &record : records)
     EXPECT_EQ(record.device, sym_ns::MakeGPUDevice(3));
 }
 
 TEST(OnnxLightCudaRegisterKernels, RegisteredKernelNames) {
   const auto &names = onnx_light_cuda::RegisteredKernelNames();
-  ASSERT_EQ(names.size(), 34u);
+  ASSERT_EQ(names.size(), 35u);
   EXPECT_EQ(names[0], (std::pair<std::string, std::string>{"Abs", "onnx_light_cuda::Abs"}));
 }
 
