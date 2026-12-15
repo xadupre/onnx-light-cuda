@@ -218,6 +218,11 @@ constexpr int kTileThreads = kHeadWidth;
 constexpr int kTileWarps = kTileThreads / 32;
 constexpr int kKeyTile = kMma * kTileWarps;
 constexpr int kLanesPerRow = kTileThreads / kMma;
+// Skew shared rows by one vector so neighboring WMMA rows start in different banks.
+constexpr int kSharedHeadStride = kHeadWidth + sizeof(uint4) / sizeof(__half);
+constexpr int kSharedHeadVectors = kSharedHeadStride * sizeof(__half) / sizeof(uint4);
+constexpr int kSharedProbabilityStride = kKeyTile + sizeof(uint4) / sizeof(__half);
+constexpr int kSharedScratchStride = kHeadWidth + sizeof(uint4) / sizeof(float);
 constexpr int kMinPairedPrefillQueries = 512;
 constexpr int kDecodeKeys = 128;
 constexpr int kMinSplitDecodeKeys = 1024;
@@ -369,14 +374,14 @@ __device__ void LoadPrefillTile(const __half *input, __half *tile, int64_t head_
     auto *destination = reinterpret_cast<uint4 *>(tile);
     for (int i = threadIdx.x; i < kKeyTile * kHeadVectors; i += blockDim.x) {
       const int64_t key_pos = key_start + i / kHeadVectors;
-      destination[i] = key_pos < total
-                           ? source[(head_start + key_pos) * kHeadVectors + i % kHeadVectors]
-                           : uint4{};
+      const int col = i % kHeadVectors;
+      destination[i / kHeadVectors * kSharedHeadVectors + col] =
+          key_pos < total ? source[(head_start + key_pos) * kHeadVectors + col] : uint4{};
     }
   } else {
     for (int t = 0; t < kKeyTile; ++t) {
       const int64_t key_pos = key_start + t;
-      tile[t * kHeadWidth + threadIdx.x] =
+      tile[t * kSharedHeadStride + threadIdx.x] =
           key_pos < total ? input[(head_start + key_pos) * kHeadWidth + threadIdx.x]
                           : __float2half(0);
     }
@@ -390,11 +395,11 @@ __global__ void TiledPrefillKernel(const __half *q, const __half *k, const __hal
                                    float scale, bool causal, bool heads_first,
                                    BroadcastLayout mask_layout) {
   using namespace nvcuda::wmma;
-  __shared__ __align__(32) __half queries[HeadsPerBlock][kMma][kHeadWidth];
-  __shared__ __align__(32) __half key_or_value[kKeyTile * kHeadWidth];
-  __shared__ __align__(32) __half head_probabilities[HeadsPerBlock][kMma][kKeyTile];
+  __shared__ __align__(32) __half queries[HeadsPerBlock][kMma][kSharedHeadStride];
+  __shared__ __align__(32) __half key_or_value[kKeyTile * kSharedHeadStride];
+  __shared__ __align__(32) __half head_probabilities[HeadsPerBlock][kMma][kSharedProbabilityStride];
   // The QK scores are no longer needed when the PV output tile is stored.
-  __shared__ __align__(32) float head_scratch[HeadsPerBlock][kMma][kHeadWidth];
+  __shared__ __align__(32) float head_scratch[HeadsPerBlock][kMma][kSharedScratchStride];
   __shared__ float head_rescale[HeadsPerBlock][kMma], head_denominator[HeadsPerBlock][kMma];
 
   const int head_index = threadIdx.x / kTileThreads;
@@ -440,11 +445,12 @@ __global__ void TiledPrefillKernel(const __half *q, const __half *k, const __hal
       for (int d = 0; d < kHeadWidth; d += kMma) {
         fragment<matrix_a, kMma, kMma, kMma, __half, row_major> q_tile;
         fragment<matrix_b, kMma, kMma, kMma, __half, col_major> k_tile;
-        load_matrix_sync(q_tile, &query[0][d], kHeadWidth);
-        load_matrix_sync(k_tile, key_or_value + warp * kMma * kHeadWidth + d, kHeadWidth);
+        load_matrix_sync(q_tile, &query[0][d], kSharedHeadStride);
+        load_matrix_sync(k_tile, key_or_value + warp * kMma * kSharedHeadStride + d,
+                         kSharedHeadStride);
         mma_sync(qk, q_tile, k_tile, qk);
       }
-      store_matrix_sync(&scratch[0][warp * kMma], qk, kHeadWidth, mem_row_major);
+      store_matrix_sync(&scratch[0][warp * kMma], qk, kSharedScratchStride, mem_row_major);
       __syncthreads();
 
       float tile_max = -INFINITY;
@@ -492,11 +498,11 @@ __global__ void TiledPrefillKernel(const __half *q, const __half *k, const __hal
         for (int t = 0; t < kKeyTile; t += kMma) {
           fragment<matrix_a, kMma, kMma, kMma, __half, row_major> p_tile;
           fragment<matrix_b, kMma, kMma, kMma, __half, row_major> v_tile;
-          load_matrix_sync(p_tile, &probabilities[0][t], kKeyTile);
-          load_matrix_sync(v_tile, key_or_value + t * kHeadWidth + d, kHeadWidth);
+          load_matrix_sync(p_tile, &probabilities[0][t], kSharedProbabilityStride);
+          load_matrix_sync(v_tile, key_or_value + t * kSharedHeadStride + d, kSharedHeadStride);
           mma_sync(pv, p_tile, v_tile, pv);
         }
-        store_matrix_sync(&scratch[0][d], pv, kHeadWidth, mem_row_major);
+        store_matrix_sync(&scratch[0][d], pv, kSharedScratchStride, mem_row_major);
       }
       __syncthreads();
       for (int r = 0; r < kMma; ++r)
