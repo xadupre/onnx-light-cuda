@@ -183,9 +183,6 @@ class _CudaRunner:
         proto = onnx_lib.load(str(model), load_external_data=False)
         opset = next(o.version for o in proto.opset_import if o.domain in ("", "ai.onnx"))
         self.arena = olc.CudaArena()
-        # Reusing oversized blocks for small, long-lived KV outputs can exhaust VRAM
-        # even when logical live bytes fit. Do not retain freed blocks in this runner.
-        self.arena.retention_cap = 0
         self.context = olc.make_runtime_context(
             opset=opset, arena=self.arena, allow_host_tensors=True
         )

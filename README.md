@@ -88,7 +88,7 @@ model = parser.parse_model(
     "agraph (float[N] x) => (float[N] y) { t = Abs(x) y = Abs(t) }"
 )
 
-# GPU0 context with a cudaMalloc-backed arena and the CUDA kernels registered.
+# GPU0 context with a CUDA-backed arena and the CUDA kernels registered.
 context = olc.make_runtime_context(device_index=0)
 session = runtime.RuntimeSession(model)
 context.put("x", olc.to_device(context, np.array([-1, 2, -3], dtype=np.float32)), "input")
@@ -182,7 +182,8 @@ fused attention without allocating a full score matrix.
 
 `lib_onnx_light_cuda_kernels` exposes `onnx_light_cuda::RegisterAllKernels`,
 `RegisterAllKernelsForSession`, `AbsKernel` and `CudaArena`
-(`onnx_light_cuda/memory/cuda_arena.h`), a `DeviceArena` backed by `cudaMalloc`.
+(`onnx_light_cuda/memory/cuda_arena.h`), a `DeviceArena` backed by CUDA's
+legacy-default-stream memory pool where supported (`cudaMalloc` otherwise).
 The kernels themselves live in `ml_cuda_compute`, which has no onnx-light
 dependency.
 

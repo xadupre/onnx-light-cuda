@@ -63,7 +63,7 @@ class TestAbs(ExtTestCase):
 
     def test_large_input_and_arena_reuse(self):
         x = np.linspace(-4.0, 4.0, 1 << 20, dtype=np.float32)
-        arena = olc.CudaArena()
+        arena = olc.CudaArena(retention_cap=4 * x.nbytes)
         context = olc.make_runtime_context(arena=arena)
         model = _abs_model(np.float32)
         for _ in range(3):

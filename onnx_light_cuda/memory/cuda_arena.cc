@@ -19,20 +19,17 @@ namespace {
 class CudaBlock final : public rt_ns::DeviceBlock {
 public:
   CudaBlock(int device_index, std::size_t bytes)
-      : device_index_(device_index), bytes_(bytes),
-        data_(ml_cuda_compute::Allocate(device_index, bytes)) {}
-  ~CudaBlock() override { ml_cuda_compute::Free(device_index_, data_); }
+      : bytes_(bytes), allocation_(device_index, bytes) {}
 
   CudaBlock(const CudaBlock &) = delete;
   CudaBlock &operator=(const CudaBlock &) = delete;
 
-  void *data() const noexcept override { return data_; }
+  void *data() const noexcept override { return allocation_.data(); }
   std::size_t size_bytes() const noexcept override { return bytes_; }
 
 private:
-  int device_index_;
   std::size_t bytes_;
-  void *data_;
+  ml_cuda_compute::DefaultStreamAllocation allocation_;
 };
 
 int RequireGPUIndex(sym_ns::Device device, const char *where) {

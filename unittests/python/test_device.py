@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Device helper tests that run without a GPU: nothing below allocates device memory."""
+"""Device helper tests, with GPU allocation tests skipped when CUDA is unavailable."""
 
 import unittest
 
@@ -26,6 +26,23 @@ class TestDeviceHelpers(ExtTestCase):
         self.assertEqual(olc.register_kernels_for_session(context), len(olc.registered_kernels()))
         self.assertFalse(olc.register_kernel_for_session(context, "", "Abs", replace=False))
         self.assertTrue(olc.register_kernel_for_session(context, "ai.onnx", "Abs"))
+
+    def test_default_arena_does_not_pin_a_large_block_with_a_small_tensor(self):
+        if olc.device_count() == 0:
+            self.skipTest("No CUDA device available")
+        arena = olc.CudaArena()
+        context = olc.make_runtime_context(arena=arena, register=False)
+        large = np.zeros(1 << 20, dtype=np.float32)
+        temporary = olc.to_device(context, large)
+        del temporary
+
+        values = np.array([7, -3], dtype=np.float32)
+        small = olc.to_device(context, values)
+        self.assertEqual(arena.reserved_size, values.nbytes)
+        temporary = olc.to_device(context, large)
+        self.assertEqual(arena.reserved_size, values.nbytes + large.nbytes)
+        self.assertEqualArray(values, olc.to_host(small))
+        del temporary
 
     def test_to_device_requires_gpu_context(self):
         context = runtime.RuntimeContext(runtime.KernelContext(runtime.default_opset(18)))

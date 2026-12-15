@@ -108,6 +108,16 @@ TEST_F(OnnxLightCudaAbsKernel, EmptyInput) {
   EXPECT_EQ(ctx_->Get("y").element_count(), 0);
 }
 
+TEST_F(OnnxLightCudaAbsKernel, SmallAllocationDoesNotPinReleasedLargeBlock) {
+  constexpr std::size_t large_bytes = 4 * 1024 * 1024;
+  auto large = arena_->Allocate(large_bytes);
+  large.reset();
+  const auto small = arena_->Allocate(sizeof(float));
+  EXPECT_EQ(arena_->ReservedSize(), sizeof(float));
+  large = arena_->Allocate(large_bytes);
+  EXPECT_EQ(arena_->ReservedSize(), large_bytes + sizeof(float));
+}
+
 TEST_F(OnnxLightCudaAbsKernel, AllTypesThroughOperator) {
   onnx_light_cuda::AbsKernel kernel(rt_ns::KernelContext(rt_ns::DefaultOpset(18)));
   auto check = [&]<typename T>(rt_ns::DataType type, std::vector<T> values,
