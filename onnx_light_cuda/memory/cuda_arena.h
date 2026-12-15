@@ -11,7 +11,6 @@
 
 #include <atomic>
 #include <cstddef>
-#include <limits>
 #include <memory>
 
 #ifndef ONNX_LIGHT_NAMESPACE
@@ -20,17 +19,18 @@
 
 namespace onnx_light_cuda {
 
-/// ``DeviceArena`` backed by ``cudaMalloc`` / ``cudaFree``.
+/// ``DeviceArena`` backed by CUDA's legacy-default-stream memory pool when
+/// supported, or by ``cudaMalloc`` / ``cudaFree`` otherwise.
 ///
-/// onnx-light allocates device memory only through an arena. The base class
-/// reuses released blocks and only calls :cpp:func:`AllocateBlock` when none
-/// fits, so a steady-state run does not call ``cudaMalloc``. Pass it as
-/// ``RuntimeContextOptions::device_arena`` together with the same ``device``.
+/// By default, released blocks go back to CUDA instead of being held by the
+/// arena, where a small tensor could pin a much larger block. Arena memory
+/// statistics do not include memory cached in CUDA's pool. A nonzero
+/// ``retention_cap`` opts into the base arena's best-fit reuse.
 class CudaArena : public ONNX_LIGHT_NAMESPACE::core::runtime::DeviceArena {
 public:
   explicit CudaArena(ONNX_LIGHT_NAMESPACE::core::symbolic::Device device =
                          ONNX_LIGHT_NAMESPACE::core::symbolic::Device::kGPU0,
-                     std::size_t retention_cap = std::numeric_limits<std::size_t>::max());
+                     std::size_t retention_cap = 0);
   ~CudaArena() override;
 
   /// Returns the number of device-to-device block copies performed.

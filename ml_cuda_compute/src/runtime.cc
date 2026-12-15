@@ -61,6 +61,37 @@ void Free(int device_index, void *data) noexcept {
   }
 }
 
+DefaultStreamAllocation::DefaultStreamAllocation(int device_index, std::size_t bytes)
+    : device_index_(device_index) {
+  if (bytes == 0) {
+    return;
+  }
+  SetDevice(device_index_);
+  int supported = 0;
+  detail::Check(cudaDeviceGetAttribute(&supported, cudaDevAttrMemoryPoolsSupported, device_index_),
+                "cudaDeviceGetAttribute(cudaDevAttrMemoryPoolsSupported)");
+  pooled_ = supported != 0;
+  if (pooled_) {
+    detail::Check(cudaMallocAsync(&data_, bytes, cudaStreamLegacy), "cudaMallocAsync");
+  } else {
+    detail::Check(cudaMalloc(&data_, bytes), "cudaMalloc");
+  }
+}
+
+DefaultStreamAllocation::~DefaultStreamAllocation() {
+  if (!pooled_) {
+    Free(device_index_, data_);
+    return;
+  }
+  cudaError_t status = cudaSetDevice(device_index_);
+  if (status == cudaSuccess) {
+    status = cudaFreeAsync(data_, cudaStreamLegacy);
+  }
+  if (status != cudaSuccess) {
+    std::fprintf(stderr, "ml_cuda_compute: cudaFreeAsync failed: %s\n", cudaGetErrorString(status));
+  }
+}
+
 void Copy(int device_index, void *destination, const void *source, std::size_t bytes,
           CopyKind kind) {
   if (bytes == 0) {

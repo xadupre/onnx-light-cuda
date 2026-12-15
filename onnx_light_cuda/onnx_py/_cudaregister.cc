@@ -52,23 +52,6 @@ std::vector<RegisteredKernelTuple> RegisteredKernelsForPython() {
   return result;
 }
 
-/// Owns one ``cudaMalloc`` block exported to Python as a CUDA ndarray.
-class CudaBuffer {
-public:
-  CudaBuffer(std::size_t nbytes, int device_index)
-      : device_index_(device_index), data_(ml_cuda_compute::Allocate(device_index, nbytes)) {}
-  ~CudaBuffer() { ml_cuda_compute::Free(device_index_, data_); }
-
-  CudaBuffer(const CudaBuffer &) = delete;
-  CudaBuffer &operator=(const CudaBuffer &) = delete;
-
-  void *data() const noexcept { return data_; }
-
-private:
-  int device_index_;
-  void *data_;
-};
-
 using DeviceBytes = nb::ndarray<std::uint8_t, nb::ndim<1>, nb::c_contig, nb::device::cuda>;
 // array_api makes nanobind return an object implementing __dlpack__.
 using ExportedBytes =
@@ -140,15 +123,16 @@ NB_MODULE(_cudaregister, m) {
   m.def(
       "allocate_buffer",
       [](std::size_t nbytes, int device_index) {
-        auto *buffer = new CudaBuffer(nbytes, device_index);
-        nb::capsule owner(buffer, [](void *p) noexcept { delete static_cast<CudaBuffer *>(p); });
+        using Allocation = ml_cuda_compute::DefaultStreamAllocation;
+        auto *buffer = new Allocation(device_index, nbytes);
+        nb::capsule owner(buffer, [](void *p) noexcept { delete static_cast<Allocation *>(p); });
         const std::size_t shape[1] = {nbytes};
         return ExportedBytes(buffer->data(), 1, shape, owner, nullptr, nb::dtype<std::uint8_t>(),
                              nb::device::cuda::value, device_index);
       },
       nb::arg("nbytes"), nb::arg("device_index") = 0,
-      "Allocates nbytes bytes with cudaMalloc and returns them as a 1-D uint8 CUDA array "
-      "implementing DLPack. The memory is released with the array.");
+      "Allocates nbytes bytes for the legacy default stream and returns them as a 1-D uint8 "
+      "CUDA array implementing DLPack. The memory is released with the array.");
 
   m.def(
       "copy_buffer",

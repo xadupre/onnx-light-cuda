@@ -6,7 +6,7 @@
 
 onnx-light never allocates GPU memory by itself: a ``RuntimeContext``
 targeting ``GPU<i>`` allocates every device tensor from its ``DeviceArena``.
-:class:`CudaArena` provides that backend with ``cudaMalloc`` so no other
+:class:`CudaArena` uses CUDA's memory allocator directly, so no other
 framework (such as PyTorch) is required.
 """
 
@@ -33,16 +33,19 @@ def synchronize(device_index: int = 0) -> None:
 
 
 class CudaArena(runtime.DeviceArena):
-    """``DeviceArena`` whose blocks are allocated with ``cudaMalloc``.
+    """``DeviceArena`` backed by CUDA's legacy-default-stream memory pool.
 
-    The base arena reuses released blocks, so :meth:`allocate_block` is only
-    called when no retained block is large enough.
+    Released blocks go back to CUDA by default, so a small tensor cannot pin a
+    much larger arena block. Arena statistics exclude memory cached by CUDA.
+    Devices without pool support use synchronous CUDA allocation and free.
 
     :param device_index: CUDA device index, the arena manages ``GPU<index>``
+    :param retention_cap: nonzero to opt into the base arena's best-fit reuse
     """
 
-    def __init__(self, device_index: int = 0):
+    def __init__(self, device_index: int = 0, retention_cap: int = 0):
         super().__init__(f"GPU{device_index}")
+        self.retention_cap = retention_cap
         self.device_index = device_index
 
     def allocate_block(self, nbytes: int) -> Any:

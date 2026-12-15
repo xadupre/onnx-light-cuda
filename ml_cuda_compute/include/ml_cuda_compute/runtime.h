@@ -41,6 +41,24 @@ void *Allocate(int device_index, std::size_t bytes);
 /// ``stderr`` because this is called from destructors.
 void Free(int device_index, void *data) noexcept;
 
+/// Owns memory ordered on the legacy default stream. Uses the CUDA device's
+/// memory pool when supported, otherwise uses synchronous allocation and free.
+class DefaultStreamAllocation {
+public:
+  DefaultStreamAllocation(int device_index, std::size_t bytes);
+  ~DefaultStreamAllocation();
+
+  DefaultStreamAllocation(const DefaultStreamAllocation &) = delete;
+  DefaultStreamAllocation &operator=(const DefaultStreamAllocation &) = delete;
+
+  void *data() const noexcept { return data_; }
+
+private:
+  int device_index_;
+  bool pooled_ = false;
+  void *data_ = nullptr;
+};
+
 /// Copies ``bytes`` bytes synchronously with respect to the host.
 /// For nonzero copies, each device operand must be CUDA memory on ``device_index``.
 /// @throws std::invalid_argument for an invalid device operand.
