@@ -5,7 +5,9 @@
 """Tests for tools_ol_cuda/onnx_light_release.py used by the release workflows."""
 
 import json
-import re
+import subprocess
+import sys
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -15,10 +17,18 @@ from tools_ol_cuda import onnx_light_release as release
 
 
 class TestOnnxLightRelease(ExtTestCase):
-    def test_minimum_version_matches_pyproject(self):
+    def test_pinned_version_matches_pyproject(self):
         pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
-        match = re.search(r'"onnx-light>=([0-9.]+)"', pyproject.read_text(encoding="utf-8"))
-        self.assertEqual(release.ONNX_LIGHT_VERSION, match.group(1))
+        dependencies = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"][
+            "dependencies"
+        ]
+        self.assertIn(f"onnx-light=={release.ONNX_LIGHT_VERSION}", dependencies)
+
+    def test_version_command(self):
+        version = subprocess.check_output(
+            [sys.executable, release.__file__, "version"], text=True
+        ).strip()
+        self.assertEqual(version, release.ONNX_LIGHT_VERSION)
 
     def test_linux_wheel_url(self):
         self.assertEqual(
@@ -38,7 +48,7 @@ class TestOnnxLightRelease(ExtTestCase):
 
         self.assertEqual(release.latest_version(fetch), "99.0.0")
 
-    def test_latest_version_below_minimum(self):
+    def test_latest_version_older_than_pin(self):
         with self.assertRaises(ValueError):
             release.latest_version(lambda _url: json.dumps({"tag_name": "0.0.1"}))
 

@@ -20,11 +20,11 @@ project(onnx_light_cuda VERSION 0.1.0 LANGUAGES CXX CUDA)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/pyproject.toml")
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/pyproject.toml" _onnx_light_requirement
-    REGEX "^[ \t]*\"onnx-light>=[0-9.]+\"")
+    REGEX "^[ \t]*\"onnx-light==[0-9.]+\"")
 string(REGEX MATCH "[0-9]+(\\.[0-9]+)*"
-    ONNX_LIGHT_CUDA_ONNX_LIGHT_MIN_VERSION "${_onnx_light_requirement}")
-if(NOT ONNX_LIGHT_CUDA_ONNX_LIGHT_MIN_VERSION)
-  message(FATAL_ERROR "Missing onnx-light minimum version in pyproject.toml")
+    ONNX_LIGHT_CUDA_ONNX_LIGHT_VERSION "${_onnx_light_requirement}")
+if(NOT ONNX_LIGHT_CUDA_ONNX_LIGHT_VERSION)
+  message(FATAL_ERROR "Missing onnx-light version pin in pyproject.toml")
 endif()
 
 # See onnx-light-cpu: keep empty gtest discovery executor arguments dropped.
@@ -206,7 +206,7 @@ if(ONNX_LIGHT_CUDA_WITH_ONNX_LIGHT)
           IMPORTED_IMPLIB "${ONNX_LIGHT_CUDA_ONNX_LIGHT_PROTO_IMPLIB}")
     endif()
   else()
-    find_package(onnx_light ${ONNX_LIGHT_CUDA_ONNX_LIGHT_MIN_VERSION} CONFIG REQUIRED)
+    find_package(onnx_light ${ONNX_LIGHT_CUDA_ONNX_LIGHT_VERSION} EXACT CONFIG REQUIRED)
   endif()
 
   file(GLOB_RECURSE CUDA_KERNEL_REGISTRATION_SOURCES CONFIGURE_DEPENDS
