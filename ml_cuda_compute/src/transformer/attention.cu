@@ -12,7 +12,7 @@ namespace ml_cuda_compute {
 using namespace kernel_detail;
 namespace {
 constexpr int kHeadWidth = 128;
-constexpr int kDecodeCacheVectors = kHeadWidth * sizeof(__half) / sizeof(uint4);
+constexpr int kHeadVectors = kHeadWidth * sizeof(__half) / sizeof(uint4);
 
 template <typename T>
 __global__ void AppendKernel(const T *past, const T *current, T *present, int64_t n, int64_t heads,
@@ -36,7 +36,7 @@ __global__ void AppendKernel(const T *past, const T *current, T *present, int64_
 
 __global__ void AppendDecodeKernel(const uint4 *past, const uint4 *current, uint4 *present,
                                    int64_t past_vectors, int64_t tiles_per_head, int64_t tiles) {
-  const int64_t present_vectors = past_vectors + kDecodeCacheVectors;
+  const int64_t present_vectors = past_vectors + kHeadVectors;
   for (int64_t tile = blockIdx.x; tile < tiles; tile += gridDim.x) {
     const int64_t head = tile / tiles_per_head;
     const int64_t offset = (tile % tiles_per_head) * blockDim.x + threadIdx.x;
@@ -46,7 +46,7 @@ __global__ void AppendDecodeKernel(const uint4 *past, const uint4 *current, uint
       present[head * present_vectors + offset] = past[head * past_vectors + offset];
     else
       present[head * present_vectors + offset] =
-          current[head * kDecodeCacheVectors + offset - past_vectors];
+          current[head * kHeadVectors + offset - past_vectors];
   }
 }
 
@@ -218,6 +218,7 @@ constexpr int kTileThreads = kHeadWidth;
 constexpr int kTileWarps = kTileThreads / 32;
 constexpr int kKeyTile = kMma * kTileWarps;
 constexpr int kLanesPerRow = kTileThreads / kMma;
+constexpr int kMinPairedPrefillQueries = 512;
 constexpr int kDecodeKeys = 128;
 constexpr int kMinSplitDecodeKeys = 1024;
 constexpr int kDecodePartialFloats = kHeadWidth + 2;
@@ -360,30 +361,63 @@ __global__ void MergeDecodeKernel(const float *workspace, __half *y, int64_t row
   }
 }
 
+template <int HeadsPerBlock>
+__device__ void LoadPrefillTile(const __half *input, __half *tile, int64_t head_start,
+                                int64_t key_start, int64_t total) {
+  if constexpr (HeadsPerBlock > 1) {
+    const auto *source = reinterpret_cast<const uint4 *>(input);
+    auto *destination = reinterpret_cast<uint4 *>(tile);
+    for (int i = threadIdx.x; i < kKeyTile * kHeadVectors; i += blockDim.x) {
+      const int64_t key_pos = key_start + i / kHeadVectors;
+      destination[i] = key_pos < total
+                           ? source[(head_start + key_pos) * kHeadVectors + i % kHeadVectors]
+                           : uint4{};
+    }
+  } else {
+    for (int t = 0; t < kKeyTile; ++t) {
+      const int64_t key_pos = key_start + t;
+      tile[t * kHeadWidth + threadIdx.x] =
+          key_pos < total ? input[(head_start + key_pos) * kHeadWidth + threadIdx.x]
+                          : __float2half(0);
+    }
+  }
+}
+
+template <int HeadsPerBlock>
 __global__ void TiledPrefillKernel(const __half *q, const __half *k, const __half *v,
                                    const void *mask, bool bool_mask, __half *y, int64_t heads,
                                    int64_t kv_heads, int64_t tiles, int64_t sequence, int64_t total,
                                    float scale, bool causal, bool heads_first,
                                    BroadcastLayout mask_layout) {
   using namespace nvcuda::wmma;
-  __shared__ __align__(32) __half query[kMma][kHeadWidth];
-  __shared__ __align__(32) __half key_or_value[kKeyTile][kHeadWidth];
-  __shared__ __align__(32) float scores[kMma][kKeyTile];
-  __shared__ __align__(32) __half probabilities[kMma][kKeyTile];
-  __shared__ __align__(32) float tile_output[kMma][kHeadWidth];
-  __shared__ float rescale[kMma], denominator[kMma];
+  __shared__ __align__(32) __half queries[HeadsPerBlock][kMma][kHeadWidth];
+  __shared__ __align__(32) __half key_or_value[kKeyTile * kHeadWidth];
+  __shared__ __align__(32) __half head_probabilities[HeadsPerBlock][kMma][kKeyTile];
+  // The QK scores are no longer needed when the PV output tile is stored.
+  __shared__ __align__(32) float head_scratch[HeadsPerBlock][kMma][kHeadWidth];
+  __shared__ float head_rescale[HeadsPerBlock][kMma], head_denominator[HeadsPerBlock][kMma];
 
-  const int column = threadIdx.x;
-  const int warp = threadIdx.x / warpSize;
-  const int row = threadIdx.x / kLanesPerRow;
-  const int lane = threadIdx.x % kLanesPerRow;
+  const int head_index = threadIdx.x / kTileThreads;
+  const int column = threadIdx.x % kTileThreads;
+  const int warp = column / warpSize;
+  const int row = column / kLanesPerRow;
+  const int lane = column % kLanesPerRow;
+  auto &query = queries[head_index];
+  auto &probabilities = head_probabilities[head_index];
+  auto &scratch = head_scratch[head_index];
+  auto &rescale = head_rescale[head_index];
+  auto &denominator = head_denominator[head_index];
   const int64_t query_tiles = (sequence + kMma - 1) / kMma;
+  const int mask_axis = mask_layout.rank - 1;
+  const bool linear_mask = mask_axis < 0 || mask_layout.dims[mask_axis] == total;
+  const int64_t mask_stride = mask_axis < 0 ? 0 : mask_layout.strides[mask_axis];
 
   for (int64_t tile = blockIdx.x; tile < tiles; tile += gridDim.x) {
-    const int64_t bh = tile / query_tiles;
+    const int64_t bh = tile / query_tiles * HeadsPerBlock + head_index;
     const int64_t b = bh / heads, h = bh % heads;
     const int64_t q_start = (tile % query_tiles) * kMma;
     const int64_t kv_head = b * kv_heads + h / (heads / kv_heads);
+    const int64_t head_start = kv_head * total;
     for (int r = 0; r < kMma; ++r) {
       const int64_t s = q_start + r;
       const int64_t q_row = heads_first ? bh * sequence + s : (b * sequence + s) * heads + h;
@@ -392,14 +426,13 @@ __global__ void TiledPrefillKernel(const __half *q, const __half *k, const __hal
 
     float output[kMma] = {};
     float running_max = -INFINITY, running_sum = 0;
+    const int64_t s = q_start + row;
+    const int64_t mask_row = (bh * sequence + s) * total;
+    const int64_t mask_base =
+        mask && linear_mask && total > 0 && s < sequence ? Offset(mask_row, mask_layout) : 0;
     const int64_t key_limit = causal ? min(total, q_start + kMma + total - sequence) : total;
     for (int64_t key_start = 0; key_start < key_limit; key_start += kKeyTile) {
-      for (int t = 0; t < kKeyTile; ++t) {
-        const int64_t key_pos = key_start + t;
-        key_or_value[t][column] = key_pos < total
-                                      ? k[(kv_head * total + key_pos) * kHeadWidth + column]
-                                      : __float2half(0);
-      }
+      LoadPrefillTile<HeadsPerBlock>(k, key_or_value, head_start, key_start, total);
       __syncthreads();
 
       fragment<accumulator, kMma, kMma, kMma, float> qk;
@@ -408,26 +441,26 @@ __global__ void TiledPrefillKernel(const __half *q, const __half *k, const __hal
         fragment<matrix_a, kMma, kMma, kMma, __half, row_major> q_tile;
         fragment<matrix_b, kMma, kMma, kMma, __half, col_major> k_tile;
         load_matrix_sync(q_tile, &query[0][d], kHeadWidth);
-        load_matrix_sync(k_tile, &key_or_value[warp * kMma][d], kHeadWidth);
+        load_matrix_sync(k_tile, key_or_value + warp * kMma * kHeadWidth + d, kHeadWidth);
         mma_sync(qk, q_tile, k_tile, qk);
       }
-      store_matrix_sync(&scores[0][warp * kMma], qk, kKeyTile, mem_row_major);
+      store_matrix_sync(&scratch[0][warp * kMma], qk, kHeadWidth, mem_row_major);
       __syncthreads();
 
-      const int64_t s = q_start + row;
       float tile_max = -INFINITY;
       for (int t = lane; t < kKeyTile; t += kLanesPerRow) {
         const int64_t key_pos = key_start + t;
         float score = -INFINITY;
         if (s < sequence && key_pos < total && (!causal || key_pos <= s + total - sequence)) {
-          score = scores[row][t] * scale;
+          score = scratch[row][t] * scale;
           if (mask) {
-            const int64_t mi = Offset((bh * sequence + s) * total + key_pos, mask_layout);
+            const int64_t mi = linear_mask ? mask_base + key_pos * mask_stride
+                                           : Offset(mask_row + key_pos, mask_layout);
             score += bool_mask ? (static_cast<const bool *>(mask)[mi] ? 0.f : -INFINITY)
                                : __half2float(static_cast<const __half *>(mask)[mi]);
           }
         }
-        scores[row][t] = score;
+        scratch[row][t] = score;
         tile_max = fmaxf(tile_max, score);
       }
       for (int stride = kLanesPerRow / 2; stride; stride /= 2)
@@ -438,7 +471,7 @@ __global__ void TiledPrefillKernel(const __half *q, const __half *k, const __hal
       const float alpha = running_max == -INFINITY ? 0.f : expf(running_max - next_max);
       float tile_sum = 0;
       for (int t = lane; t < kKeyTile; t += kLanesPerRow) {
-        const float p = next_max == -INFINITY ? 0.f : expf(scores[row][t] - next_max);
+        const float p = next_max == -INFINITY ? 0.f : expf(scratch[row][t] - next_max);
         probabilities[row][t] = __float2half(p);
         tile_sum += p;
       }
@@ -449,12 +482,7 @@ __global__ void TiledPrefillKernel(const __half *q, const __half *k, const __hal
       if (lane == 0)
         rescale[row] = alpha;
 
-      for (int t = 0; t < kKeyTile; ++t) {
-        const int64_t key_pos = key_start + t;
-        key_or_value[t][column] = key_pos < total
-                                      ? v[(kv_head * total + key_pos) * kHeadWidth + column]
-                                      : __float2half(0);
-      }
+      LoadPrefillTile<HeadsPerBlock>(v, key_or_value, head_start, key_start, total);
       __syncthreads();
 
       constexpr int kValuesPerWarp = kHeadWidth / kTileWarps;
@@ -465,14 +493,14 @@ __global__ void TiledPrefillKernel(const __half *q, const __half *k, const __hal
           fragment<matrix_a, kMma, kMma, kMma, __half, row_major> p_tile;
           fragment<matrix_b, kMma, kMma, kMma, __half, row_major> v_tile;
           load_matrix_sync(p_tile, &probabilities[0][t], kKeyTile);
-          load_matrix_sync(v_tile, &key_or_value[t][d], kHeadWidth);
+          load_matrix_sync(v_tile, key_or_value + t * kHeadWidth + d, kHeadWidth);
           mma_sync(pv, p_tile, v_tile, pv);
         }
-        store_matrix_sync(&tile_output[0][d], pv, kHeadWidth, mem_row_major);
+        store_matrix_sync(&scratch[0][d], pv, kHeadWidth, mem_row_major);
       }
       __syncthreads();
       for (int r = 0; r < kMma; ++r)
-        output[r] = output[r] * rescale[r] + tile_output[r][column];
+        output[r] = output[r] * rescale[r] + scratch[r][column];
       __syncthreads();
     }
 
@@ -516,8 +544,8 @@ void AppendKV(const void *past, const void *current, void *present, ScalarType t
   if (type == ScalarType::Float16 && sequence == 1 && width == kHeadWidth &&
       past_length >= kMinSplitDecodeKeys - 1 && addresses % alignof(uint4) == 0) {
     // Both current layouts reduce to contiguous head rows for a single token.
-    const int64_t past_vectors = past_length * kDecodeCacheVectors;
-    const int64_t tiles_per_head = 1 + (past_vectors + kDecodeCacheVectors - 1) / kThreads;
+    const int64_t past_vectors = past_length * kHeadVectors;
+    const int64_t tiles_per_head = 1 + (past_vectors + kHeadVectors - 1) / kThreads;
     const int64_t tiles = batch * heads * tiles_per_head;
     AppendDecodeKernel<<<static_cast<int>(std::min<int64_t>(tiles, 4096)), kThreads>>>(
         static_cast<const uint4 *>(past), static_cast<const uint4 *>(current),
@@ -562,10 +590,25 @@ void Attention(const void *q, const void *k, const void *v, const void *mask, bo
   }
   if (UsesTiledAttention(type, sequence, width, value_width)) {
     const int64_t tiles = batch * heads * ((sequence + kMma - 1) / kMma);
-    TiledPrefillKernel<<<static_cast<int>(std::min<int64_t>(tiles, 4096)), kTileThreads>>>(
-        static_cast<const __half *>(q), static_cast<const __half *>(k),
-        static_cast<const __half *>(v), mask, bool_mask, static_cast<__half *>(y), heads, kv_heads,
-        tiles, sequence, total, scale, causal, heads_first, mask_layout);
+    const auto *query = static_cast<const __half *>(q);
+    const auto *keys = static_cast<const __half *>(k);
+    const auto *values = static_cast<const __half *>(v);
+    auto *output = static_cast<__half *>(y);
+    const auto kv_addresses =
+        reinterpret_cast<std::uintptr_t>(k) | reinterpret_cast<std::uintptr_t>(v);
+    if (sequence >= kMinPairedPrefillQueries && (heads / kv_heads) % 2 == 0 &&
+        kv_addresses % alignof(uint4) == 0) {
+      // Neighboring pairs belong to the same GQA group and can share K/V tiles.
+      const int64_t paired_tiles = tiles / 2;
+      TiledPrefillKernel<2>
+          <<<static_cast<int>(std::min<int64_t>(paired_tiles, 4096)), 2 * kTileThreads>>>(
+              query, keys, values, mask, bool_mask, output, heads, kv_heads, paired_tiles, sequence,
+              total, scale, causal, heads_first, mask_layout);
+    } else {
+      TiledPrefillKernel<1><<<static_cast<int>(std::min<int64_t>(tiles, 4096)), kTileThreads>>>(
+          query, keys, values, mask, bool_mask, output, heads, kv_heads, tiles, sequence, total,
+          scale, causal, heads_first, mask_layout);
+    }
     detail::Check(cudaGetLastError(), "Attention tiled prefill");
     return;
   }

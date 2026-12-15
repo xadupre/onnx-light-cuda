@@ -617,6 +617,47 @@ class TestTransformer(unittest.TestCase):
                 np.testing.assert_array_equal(present_k, expected_k)
                 np.testing.assert_array_equal(present_v, expected_v)
 
+    def test_tiled_prefill_gqa_keeps_per_head_masks(self):
+        batch, heads, kv_heads, seq, past, width = 2, 4, 2, 513, 17, 128
+        total = past + seq
+        q = np.zeros((batch, heads, seq, width), dtype=np.float16)
+        k = np.zeros((batch, kv_heads, total, width), dtype=np.float16)
+        v = (
+            (np.arange(batch * kv_heads * total * width) % 127)
+            .reshape(k.shape)
+            .astype(np.float16)
+        )
+        selected = ((2, total - 1, None, 21), (total - 2, None, 36, 11))
+        mask = np.zeros((batch, heads, 1, total), dtype=np.bool_)
+        expected = np.zeros_like(q)
+        for b, keys in enumerate(selected):
+            for h, key in enumerate(keys):
+                if key is not None:
+                    mask[b, h, 0, key] = True
+                    expected[b, h, max(0, key - past) :, :] = v[b, h // 2, key]
+
+        for heads_first in (True, False):
+            with self.subTest(heads_first=heads_first):
+
+                def layout(x):
+                    return x if heads_first else x.transpose(0, 2, 1, 3).reshape(batch, seq, -1)
+
+                (actual,) = self.run_op(
+                    "Attention",
+                    {
+                        "q": layout(q),
+                        "k": layout(k[:, :, past:, :]),
+                        "v": layout(v[:, :, past:, :]),
+                        "mask": mask,
+                        "pk": k[:, :, :past, :],
+                        "pv": v[:, :, :past, :],
+                    },
+                    q_num_heads=heads,
+                    kv_num_heads=kv_heads,
+                    is_causal=1,
+                )
+                np.testing.assert_array_equal(actual, layout(expected))
+
     def test_tiled_fp16_attention_across_query_and_key_tiles(self):
         rng = np.random.default_rng(42)
         heads, kv_heads, seq, past, width = 4, 2, 19, 53, 128
