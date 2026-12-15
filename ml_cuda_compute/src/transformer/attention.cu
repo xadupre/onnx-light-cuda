@@ -5,11 +5,15 @@
 #include "kernel_common.cuh"
 #include "ml_cuda_compute/transformer/attention.h"
 
+#include <cstdint>
 #include <mma.h>
 
 namespace ml_cuda_compute {
 using namespace kernel_detail;
 namespace {
+constexpr int kHeadWidth = 128;
+constexpr int kDecodeCacheVectors = kHeadWidth * sizeof(__half) / sizeof(uint4);
+
 template <typename T>
 __global__ void AppendKernel(const T *past, const T *current, T *present, int64_t n, int64_t heads,
                              int64_t past_length, int64_t sequence, int64_t width,
@@ -27,6 +31,22 @@ __global__ void AppendKernel(const T *past, const T *current, T *present, int64_
                                 : ((b * sequence + t - past_length) * heads + h);
       present[i] = current[row * width + d];
     }
+  }
+}
+
+__global__ void AppendDecodeKernel(const uint4 *past, const uint4 *current, uint4 *present,
+                                   int64_t past_vectors, int64_t tiles_per_head, int64_t tiles) {
+  const int64_t present_vectors = past_vectors + kDecodeCacheVectors;
+  for (int64_t tile = blockIdx.x; tile < tiles; tile += gridDim.x) {
+    const int64_t head = tile / tiles_per_head;
+    const int64_t offset = (tile % tiles_per_head) * blockDim.x + threadIdx.x;
+    if (offset >= present_vectors)
+      continue;
+    if (offset < past_vectors)
+      present[head * present_vectors + offset] = past[head * past_vectors + offset];
+    else
+      present[head * present_vectors + offset] =
+          current[head * kDecodeCacheVectors + offset - past_vectors];
   }
 }
 
@@ -194,7 +214,6 @@ __global__ void FusedAttentionKernel(const T *q, const T *k, const T *v, const v
 }
 
 constexpr int kMma = 16;
-constexpr int kHeadWidth = 128;
 constexpr int kTileThreads = kHeadWidth;
 constexpr int kTileWarps = kTileThreads / 32;
 constexpr int kKeyTile = kMma * kTileWarps;
@@ -228,6 +247,7 @@ __device__ float WarpMax(float value) {
   return value;
 }
 
+template <bool Masked>
 __global__ void SplitDecodeKernel(const __half *q, const __half *k, const __half *v,
                                   const void *mask, bool bool_mask, float *workspace, int64_t heads,
                                   int64_t kv_heads, int64_t rows, int64_t total, int64_t splits,
@@ -235,11 +255,17 @@ __global__ void SplitDecodeKernel(const __half *q, const __half *k, const __half
   __shared__ float query[kHeadWidth], scores[kDecodeKeys];
   __shared__ float maximum, denominator;
   const int d = threadIdx.x, lane = d % warpSize, warp = d / warpSize;
+  // Within a key tile, only the mask's last coordinate changes.
+  const int mask_axis = mask_layout.rank - 1;
+  const bool linear_mask = mask_axis < 0 || mask_layout.dims[mask_axis] == total;
+  const int64_t mask_stride = mask_axis < 0 ? 0 : mask_layout.strides[mask_axis];
   for (int64_t block = blockIdx.x; block < rows * splits; block += gridDim.x) {
     const int64_t row = block / splits;
     const int64_t start = (block % splits) * kDecodeKeys;
     const int count = static_cast<int>(min(int64_t{kDecodeKeys}, total - start));
     const int64_t kv_row = row / (heads / kv_heads) * total + start;
+    const int64_t mask_start = row * total + start;
+    const int64_t mask_base = Masked && linear_mask ? Offset(mask_start, mask_layout) : 0;
     query[d] = __half2float(q[row * kHeadWidth + d]);
     __syncthreads();
 
@@ -250,8 +276,9 @@ __global__ void SplitDecodeKernel(const __half *q, const __half *k, const __half
       dot = WarpSum(dot);
       if (lane == 0) {
         float score = dot * scale;
-        if (mask) {
-          const int64_t mi = Offset(row * total + start + t, mask_layout);
+        if constexpr (Masked) {
+          const int64_t mi =
+              linear_mask ? mask_base + t * mask_stride : Offset(mask_start + t, mask_layout);
           score += bool_mask ? (static_cast<const bool *>(mask)[mi] ? 0.f : -INFINITY)
                              : __half2float(static_cast<const __half *>(mask)[mi]);
         }
@@ -483,6 +510,21 @@ void AppendKV(const void *past, const void *current, void *present, ScalarType t
   int64_t n = batch * heads * (past_length + sequence) * width;
   if (!n)
     return;
+  const auto addresses = reinterpret_cast<std::uintptr_t>(past) |
+                         reinterpret_cast<std::uintptr_t>(current) |
+                         reinterpret_cast<std::uintptr_t>(present);
+  if (type == ScalarType::Float16 && sequence == 1 && width == kHeadWidth &&
+      past_length >= kMinSplitDecodeKeys - 1 && addresses % alignof(uint4) == 0) {
+    // Both current layouts reduce to contiguous head rows for a single token.
+    const int64_t past_vectors = past_length * kDecodeCacheVectors;
+    const int64_t tiles_per_head = 1 + (past_vectors + kDecodeCacheVectors - 1) / kThreads;
+    const int64_t tiles = batch * heads * tiles_per_head;
+    AppendDecodeKernel<<<static_cast<int>(std::min<int64_t>(tiles, 4096)), kThreads>>>(
+        static_cast<const uint4 *>(past), static_cast<const uint4 *>(current),
+        static_cast<uint4 *>(present), past_vectors, tiles_per_head, tiles);
+    detail::Check(cudaGetLastError(), "AppendKV decode");
+    return;
+  }
   DISPATCH((AppendKernel<<<Blocks(n), kThreads>>>(
       static_cast<const T *>(past), static_cast<const T *>(current), static_cast<T *>(present), n,
       heads, past_length, sequence, width, heads_first)));
@@ -500,10 +542,18 @@ void Attention(const void *q, const void *k, const void *v, const void *mask, bo
   if (UsesSplitDecode(type, sequence, total, width, value_width)) {
     // The single query is last in the causal window, so all keys precede or equal it.
     const int64_t splits = DecodeSplits(total);
-    SplitDecodeKernel<<<static_cast<int>(std::min<int64_t>(rows * splits, 4096)), kHeadWidth>>>(
-        static_cast<const __half *>(q), static_cast<const __half *>(k),
-        static_cast<const __half *>(v), mask, bool_mask, workspace, heads, kv_heads, rows, total,
-        splits, scale, mask_layout);
+    const int blocks = static_cast<int>(std::min<int64_t>(rows * splits, 4096));
+    const auto *query = static_cast<const __half *>(q);
+    const auto *keys = static_cast<const __half *>(k);
+    const auto *values = static_cast<const __half *>(v);
+    if (mask)
+      SplitDecodeKernel<true><<<blocks, kHeadWidth>>>(query, keys, values, mask, bool_mask,
+                                                      workspace, heads, kv_heads, rows, total,
+                                                      splits, scale, mask_layout);
+    else
+      SplitDecodeKernel<false><<<blocks, kHeadWidth>>>(query, keys, values, nullptr, false,
+                                                       workspace, heads, kv_heads, rows, total,
+                                                       splits, scale, BroadcastLayout{});
     detail::Check(cudaGetLastError(), "Attention split decode");
     MergeDecodeKernel<<<static_cast<int>(std::min<int64_t>(rows, 4096)), kHeadWidth>>>(
         workspace, static_cast<__half *>(y), rows, splits);
