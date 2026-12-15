@@ -141,7 +141,7 @@ public:
     }
 
     const bool gated = spec_.op == BinaryOp::SwiGLU || spec_.op == BinaryOp::GeGLU;
-    if (gated)
+    if (gated && node.domain() != "onnx_light_cuda")
       Require(a.shape == b.shape, node.op_type() + " requires identical input shapes.");
     const Shape shape = Broadcast(a.shape, b.shape);
     if (op == BinaryOp::PRelu)
@@ -190,8 +190,9 @@ void TransformerKernel::RunSigmoid(rt::RuntimeContext &ctx) {
 
 void RegisterBinaryElementwiseKernels(sym::Device device) {
   using namespace transformer;
-  for (const BinarySpec &spec : kBinarySpecs) {
+  const auto register_spec = [device](const BinarySpec &spec, const char *domain) {
     KernelRegistration info;
+    info.domain = domain;
     info.op_type = spec.name;
     info.device = device;
     info.kernel_name = "onnx_light_cuda::" + info.op_type;
@@ -204,7 +205,10 @@ void RegisterBinaryElementwiseKernels(sym::Device device) {
                                            const rt::KernelContext &ctx) {
       return std::make_unique<BinaryElementwiseKernel>(node, ctx, spec);
     });
-  }
+  };
+  for (const BinarySpec &spec : kBinarySpecs)
+    register_spec(spec, "");
+  register_spec({"SwiGLU", BinaryOp::SwiGLU, kFloat, 1}, "onnx_light_cuda");
 }
 
 } // namespace onnx_light_cuda

@@ -24,6 +24,40 @@ def _count_consumers(graph):
     return consumers
 
 
+def _is_onnx_node(node, op_type, inputs):
+    return (
+        node is not None
+        and node.domain in ("", "ai.onnx")
+        and node.op_type == op_type
+        and len(node.input) == inputs
+        and len(node.output) == 1
+    )
+
+
+def _fuse_swiglu(node, producers, consumers, removed):
+    if not _is_onnx_node(node, "Mul", 2):
+        return
+    left, right = node.input
+    for silu_output, up in ((left, right), (right, left)):
+        silu = producers.get(silu_output)
+        if consumers.get(silu_output) != 1 or not _is_onnx_node(silu, "Mul", 2):
+            continue
+        a, b = silu.input
+        for sigmoid_output, gate in ((a, b), (b, a)):
+            sigmoid = producers.get(sigmoid_output)
+            if (
+                consumers.get(sigmoid_output) == 1
+                and _is_onnx_node(sigmoid, "Sigmoid", 1)
+                and sigmoid.input[0] == gate
+            ):
+                node.domain = "onnx_light_cuda"
+                node.op_type = "SwiGLU"
+                node.input.clear()
+                node.input.extend([gate, up])
+                removed.update((sigmoid_output, silu_output))
+                return
+
+
 def _keep_last_token_logits(graph, consumers):
     from onnx_light.onnx_lib import TensorProto, helper
 
@@ -76,10 +110,11 @@ def _keep_last_token_logits(graph, consumers):
 
 
 def optimize_model_for_cuda(model, *, last_token_logits=False):
-    """Returns a copy with static weight transposes fused and unused RMS outputs removed.
+    """Returns a copy with static weight transposes and SwiGLU fused.
 
     The fused CUDA operator passes the original row-major weight to cuBLAS with
     a transpose flag, avoiding a full-sized transposed weight allocation per run.
+    SwiGLU fusion preserves rounding at each eliminated intermediate.
     Unused optional outputs of ``SkipSimplifiedLayerNormalization`` do not
     require device storage.
 
@@ -97,8 +132,13 @@ def optimize_model_for_cuda(model, *, last_token_logits=False):
             producers[name] = node
 
     graph_outputs = {value.name for value in graph.output}
+    modern_broadcast = any(
+        opset.domain in ("", "ai.onnx") and opset.version >= 7 for opset in optimized.opset_import
+    )
     removed = set()
     for node in graph.node:
+        if modern_broadcast:
+            _fuse_swiglu(node, producers, consumers, removed)
         if node.domain == "com.microsoft" and node.op_type == "SkipSimplifiedLayerNormalization":
             outputs = list(node.output)
             for index in range(1, len(outputs)):
@@ -109,15 +149,11 @@ def optimize_model_for_cuda(model, *, last_token_logits=False):
             if outputs != list(node.output):
                 node.output.clear()
                 node.output.extend(outputs)
-        if node.domain not in ("", "ai.onnx") or node.op_type != "MatMul" or len(node.input) != 2:
+        if not _is_onnx_node(node, "MatMul", 2):
             continue
         transpose = producers.get(node.input[1])
         if (
-            transpose is None
-            or transpose.domain not in ("", "ai.onnx")
-            or transpose.op_type != "Transpose"
-            or len(transpose.input) != 1
-            or len(transpose.output) != 1
+            not _is_onnx_node(transpose, "Transpose", 1)
             or consumers.get(node.input[1]) != 1
             or node.input[1] in graph_outputs
             or transpose.input[0] not in initializers
