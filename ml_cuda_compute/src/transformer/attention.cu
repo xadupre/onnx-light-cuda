@@ -5,6 +5,8 @@
 #include "kernel_common.cuh"
 #include "ml_cuda_compute/transformer/attention.h"
 
+#include <mma.h>
+
 namespace ml_cuda_compute {
 using namespace kernel_detail;
 namespace {
@@ -191,7 +193,153 @@ __global__ void FusedAttentionKernel(const T *q, const T *k, const T *v, const v
   }
 }
 
+constexpr int kMma = 16;
+constexpr int kHeadWidth = 128;
+constexpr int kTileThreads = kHeadWidth;
+constexpr int kTileWarps = kTileThreads / 32;
+constexpr int kKeyTile = kMma * kTileWarps;
+constexpr int kLanesPerRow = kTileThreads / kMma;
+
+bool UsesTiledAttention(ScalarType type, int64_t sequence, int64_t width, int64_t value_width) {
+  return type == ScalarType::Float16 && sequence >= kMma && width == kHeadWidth &&
+         value_width == kHeadWidth;
+}
+
+__global__ void TiledPrefillKernel(const __half *q, const __half *k, const __half *v,
+                                   const void *mask, bool bool_mask, __half *y, int64_t heads,
+                                   int64_t kv_heads, int64_t tiles, int64_t sequence, int64_t total,
+                                   float scale, bool causal, bool heads_first,
+                                   BroadcastLayout mask_layout) {
+  using namespace nvcuda::wmma;
+  __shared__ __align__(32) __half query[kMma][kHeadWidth];
+  __shared__ __align__(32) __half key_or_value[kKeyTile][kHeadWidth];
+  __shared__ __align__(32) float scores[kMma][kKeyTile];
+  __shared__ __align__(32) __half probabilities[kMma][kKeyTile];
+  __shared__ __align__(32) float tile_output[kMma][kHeadWidth];
+  __shared__ float rescale[kMma], denominator[kMma];
+
+  const int column = threadIdx.x;
+  const int warp = threadIdx.x / warpSize;
+  const int row = threadIdx.x / kLanesPerRow;
+  const int lane = threadIdx.x % kLanesPerRow;
+  const int64_t query_tiles = (sequence + kMma - 1) / kMma;
+
+  for (int64_t tile = blockIdx.x; tile < tiles; tile += gridDim.x) {
+    const int64_t bh = tile / query_tiles;
+    const int64_t b = bh / heads, h = bh % heads;
+    const int64_t q_start = (tile % query_tiles) * kMma;
+    const int64_t kv_head = b * kv_heads + h / (heads / kv_heads);
+    for (int r = 0; r < kMma; ++r) {
+      const int64_t s = q_start + r;
+      const int64_t q_row = heads_first ? bh * sequence + s : (b * sequence + s) * heads + h;
+      query[r][column] = s < sequence ? q[q_row * kHeadWidth + column] : __float2half(0);
+    }
+
+    float output[kMma] = {};
+    float running_max = -INFINITY, running_sum = 0;
+    const int64_t key_limit = causal ? min(total, q_start + kMma + total - sequence) : total;
+    for (int64_t key_start = 0; key_start < key_limit; key_start += kKeyTile) {
+      for (int t = 0; t < kKeyTile; ++t) {
+        const int64_t key_pos = key_start + t;
+        key_or_value[t][column] = key_pos < total
+                                      ? k[(kv_head * total + key_pos) * kHeadWidth + column]
+                                      : __float2half(0);
+      }
+      __syncthreads();
+
+      fragment<accumulator, kMma, kMma, kMma, float> qk;
+      fill_fragment(qk, 0.f);
+      for (int d = 0; d < kHeadWidth; d += kMma) {
+        fragment<matrix_a, kMma, kMma, kMma, __half, row_major> q_tile;
+        fragment<matrix_b, kMma, kMma, kMma, __half, col_major> k_tile;
+        load_matrix_sync(q_tile, &query[0][d], kHeadWidth);
+        load_matrix_sync(k_tile, &key_or_value[warp * kMma][d], kHeadWidth);
+        mma_sync(qk, q_tile, k_tile, qk);
+      }
+      store_matrix_sync(&scores[0][warp * kMma], qk, kKeyTile, mem_row_major);
+      __syncthreads();
+
+      const int64_t s = q_start + row;
+      float tile_max = -INFINITY;
+      for (int t = lane; t < kKeyTile; t += kLanesPerRow) {
+        const int64_t key_pos = key_start + t;
+        float score = -INFINITY;
+        if (s < sequence && key_pos < total && (!causal || key_pos <= s + total - sequence)) {
+          score = scores[row][t] * scale;
+          if (mask) {
+            const int64_t mi = Offset((bh * sequence + s) * total + key_pos, mask_layout);
+            score += bool_mask ? (static_cast<const bool *>(mask)[mi] ? 0.f : -INFINITY)
+                               : __half2float(static_cast<const __half *>(mask)[mi]);
+          }
+        }
+        scores[row][t] = score;
+        tile_max = fmaxf(tile_max, score);
+      }
+      for (int stride = kLanesPerRow / 2; stride; stride /= 2)
+        tile_max = fmaxf(tile_max, __shfl_xor_sync(0xffffffff, tile_max, stride, kLanesPerRow));
+
+      // Merge the tile's unnormalized probabilities with the running softmax.
+      const float next_max = fmaxf(running_max, tile_max);
+      const float alpha = running_max == -INFINITY ? 0.f : expf(running_max - next_max);
+      float tile_sum = 0;
+      for (int t = lane; t < kKeyTile; t += kLanesPerRow) {
+        const float p = next_max == -INFINITY ? 0.f : expf(scores[row][t] - next_max);
+        probabilities[row][t] = __float2half(p);
+        tile_sum += p;
+      }
+      for (int stride = kLanesPerRow / 2; stride; stride /= 2)
+        tile_sum += __shfl_xor_sync(0xffffffff, tile_sum, stride, kLanesPerRow);
+      running_sum = running_sum * alpha + tile_sum;
+      running_max = next_max;
+      if (lane == 0)
+        rescale[row] = alpha;
+
+      for (int t = 0; t < kKeyTile; ++t) {
+        const int64_t key_pos = key_start + t;
+        key_or_value[t][column] = key_pos < total
+                                      ? v[(kv_head * total + key_pos) * kHeadWidth + column]
+                                      : __float2half(0);
+      }
+      __syncthreads();
+
+      constexpr int kValuesPerWarp = kHeadWidth / kTileWarps;
+      for (int d = warp * kValuesPerWarp; d < (warp + 1) * kValuesPerWarp; d += kMma) {
+        fragment<accumulator, kMma, kMma, kMma, float> pv;
+        fill_fragment(pv, 0.f);
+        for (int t = 0; t < kKeyTile; t += kMma) {
+          fragment<matrix_a, kMma, kMma, kMma, __half, row_major> p_tile;
+          fragment<matrix_b, kMma, kMma, kMma, __half, row_major> v_tile;
+          load_matrix_sync(p_tile, &probabilities[0][t], kKeyTile);
+          load_matrix_sync(v_tile, &key_or_value[t][d], kHeadWidth);
+          mma_sync(pv, p_tile, v_tile, pv);
+        }
+        store_matrix_sync(&tile_output[0][d], pv, kHeadWidth, mem_row_major);
+      }
+      __syncthreads();
+      for (int r = 0; r < kMma; ++r)
+        output[r] = output[r] * rescale[r] + tile_output[r][column];
+      __syncthreads();
+    }
+
+    if (lane == 0)
+      denominator[row] = running_sum;
+    __syncthreads();
+    for (int r = 0; r < kMma && q_start + r < sequence; ++r) {
+      const int64_t s = q_start + r;
+      const int64_t y_row = heads_first ? bh * sequence + s : (b * sequence + s) * heads + h;
+      y[y_row * kHeadWidth + column] =
+          __float2half(denominator[r] == 0.f ? 0.f : output[r] / denominator[r]);
+    }
+    __syncthreads();
+  }
+}
+
 } // namespace
+
+bool AttentionNeedsScores(ScalarType type, int64_t sequence, int64_t total, int64_t width,
+                          int64_t value_width) {
+  return !UsesTiledAttention(type, sequence, width, value_width) && !UsesFusedAttention(total);
+}
 
 void AppendKV(const void *past, const void *current, void *present, ScalarType type, int64_t batch,
               int64_t heads, int64_t past_length, int64_t sequence, int64_t width,
@@ -213,6 +361,15 @@ void Attention(const void *q, const void *k, const void *v, const void *mask, bo
   int64_t rows = batch * heads * sequence, n = rows * total;
   if (!rows)
     return;
+  if (UsesTiledAttention(type, sequence, width, value_width)) {
+    const int64_t tiles = batch * heads * ((sequence + kMma - 1) / kMma);
+    TiledPrefillKernel<<<static_cast<int>(std::min<int64_t>(tiles, 4096)), kTileThreads>>>(
+        static_cast<const __half *>(q), static_cast<const __half *>(k),
+        static_cast<const __half *>(v), mask, bool_mask, static_cast<__half *>(y), heads, kv_heads,
+        tiles, sequence, total, scale, causal, heads_first, mask_layout);
+    detail::Check(cudaGetLastError(), "Attention tiled prefill");
+    return;
+  }
   if (UsesFusedAttention(total)) {
     DISPATCH((FusedAttentionKernel<<<static_cast<int>(std::min<int64_t>(rows, 4096)), kThreads,
                                      static_cast<size_t>(total) * sizeof(float)>>>(

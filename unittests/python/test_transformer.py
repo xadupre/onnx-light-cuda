@@ -536,6 +536,56 @@ class TestTransformer(unittest.TestCase):
                     expected = probs @ values
                     self.close(y, layout(expected), dtype)
 
+    def test_tiled_fp16_attention_across_query_and_key_tiles(self):
+        rng = np.random.default_rng(42)
+        heads, kv_heads, seq, past, width = 4, 2, 19, 53, 128
+        q = rng.normal(size=(1, heads, seq, width)).astype(np.float16)
+        k = rng.normal(size=(1, kv_heads, seq, width)).astype(np.float16)
+        v = rng.normal(size=k.shape).astype(np.float16)
+        pk = rng.normal(size=(1, kv_heads, past, width)).astype(np.float16)
+        pv = rng.normal(size=pk.shape).astype(np.float16)
+        allowed = rng.random((1, 1, seq, past + seq)) > 0.1
+        allowed[..., 0, :] = False
+        allowed[..., -1, :64] = False
+        causal = np.arange(past + seq) <= past + np.arange(seq)[:, None]
+
+        full_k = np.repeat(np.concatenate((pk, k), axis=2).astype(np.float32), 2, axis=1)
+        full_v = np.repeat(np.concatenate((pv, v), axis=2).astype(np.float32), 2, axis=1)
+        scores = q.astype(np.float32) @ full_k.swapaxes(-1, -2) / np.float32(np.sqrt(width))
+        scores = np.where(allowed & causal, scores, -np.inf)
+        maximum = scores.max(axis=-1, keepdims=True)
+        weights = np.exp(scores - np.where(np.isfinite(maximum), maximum, 0))
+        denom = weights.sum(axis=-1, keepdims=True)
+        expected = (weights / np.where(denom == 0, 1, denom)) @ full_v
+
+        for heads_first in (True, False):
+            with self.subTest(heads_first=heads_first):
+
+                def layout(x):
+                    if heads_first:
+                        return x
+                    return x.transpose(0, 2, 1, 3).reshape(1, seq, -1)
+
+                mask = (
+                    allowed if heads_first else np.where(allowed, 0, -np.inf).astype(np.float16)
+                )
+                (y,) = self.run_op(
+                    "Attention",
+                    {
+                        "q": layout(q),
+                        "k": layout(k),
+                        "v": layout(v),
+                        "mask": mask,
+                        "pk": pk,
+                        "pv": pv,
+                    },
+                    q_num_heads=heads,
+                    kv_num_heads=kv_heads,
+                    is_causal=1,
+                )
+                self.close(y, layout(expected), np.float16)
+                np.testing.assert_array_equal(y[:, :, 0] if heads_first else y[:, 0], 0)
+
     def test_long_attention_prefill_uses_no_score_matrix(self):
         seq, heads, kv_heads, width = 1024, 4, 2, 8
         arena = olc.CudaArena()
@@ -549,6 +599,25 @@ class TestTransformer(unittest.TestCase):
         self.close(y, expected, np.float32)
         score_matrix_bytes = heads * seq * seq * np.dtype(np.float32).itemsize
         self.assertLess(arena.peak_allocated_size, score_matrix_bytes)
+
+    def test_tiled_fp16_attention_uses_no_score_matrix_above_8192_keys(self):
+        seq, past, width = 16, 8193, 128
+        arena = olc.CudaArena()
+        q = np.zeros((1, 2, seq, width), dtype=np.float16)
+        k = np.zeros((1, 1, seq, width), dtype=np.float16)
+        pk = np.zeros((1, 1, past, width), dtype=np.float16)
+        pv = np.ones_like(pk)
+        mask = np.ones((1, 1, 1, past + seq), dtype=np.bool_)
+        feeds = {"q": q, "k": k, "v": k, "mask": mask, "pk": pk, "pv": pv}
+
+        (y,) = self.run_op("Attention", feeds, is_causal=1, arena=arena)
+
+        expected = past / (past + np.arange(1, seq + 1, dtype=np.float32))
+        self.close(y, np.broadcast_to(expected[None, None, :, None], y.shape), np.float16)
+        tensor_bytes = (
+            sum(x.nbytes for x in feeds.values()) + y.nbytes + 2 * (pk.nbytes + k.nbytes)
+        )
+        self.assertLessEqual(arena.peak_allocated_size, tensor_bytes)
 
 
 if __name__ == "__main__":
