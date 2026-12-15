@@ -70,7 +70,7 @@ void TransformerKernel::RunAttention(rt::RuntimeContext &ctx) {
   ml_cuda_compute::AppendKV(pv ? pv->device_data() : nullptr, v.device_data(),
                             present_v.device_data(), type, batch, kh, past, current, vw, hf);
   std::unique_ptr<Tensor> scores;
-  if (!ml_cuda_compute::UsesFusedAttention(total)) {
+  if (ml_cuda_compute::AttentionNeedsScores(type, sequence, total, width, vw)) {
     scores = std::make_unique<Tensor>(Temporary(ctx, DataType::FLOAT, scores_shape));
   }
   ml_cuda_compute::Attention(
