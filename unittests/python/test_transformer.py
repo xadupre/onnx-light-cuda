@@ -135,6 +135,17 @@ class TestTransformer(unittest.TestCase):
                 (y,) = self.run_op("Add", {"a": a[:, :0], "b": b})
                 self.assertEqual(y.shape, (2, 0, 4))
 
+    def test_row_bias_add_on_either_side(self):
+        rng = np.random.default_rng(42)
+        for dtype in DTYPES:
+            data = rng.normal(size=(2, 3, 259)).astype(dtype)
+            bias = rng.normal(size=(1, 259)).astype(dtype)
+            expected = (data.astype(np.float32) + bias.astype(np.float32)).astype(dtype)
+            for left, right in ((data, bias), (bias, data)):
+                with self.subTest(dtype=dtype, left=left.shape):
+                    (actual,) = self.run_op("Add", {"a": left, "b": right})
+                    np.testing.assert_array_equal(actual, expected)
+
     def test_add_rejects_legacy_axis_broadcasting(self):
         a = np.zeros((2, 2), dtype=np.float32)
         b = np.array([10, 20], dtype=np.float32)
