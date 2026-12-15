@@ -134,15 +134,6 @@ never materialized or copied for each inference. It also fuses unshared
 `Sigmoid` → `Mul` → `Mul` SwiGLU blocks without changing the rounding of their
 intermediate values.
 
-Low-precision `MatMul` followed by bias `Add` stays as two operations. The
-ONNX graph rounds the `MatMul` result before adding the bias; the standard
-cuBLASLt bias epilogue adds the bias before that rounding. For example, an
-FP16 projection with a FLOAT accumulator of `1 + 2^-11` and bias `-1`
-produces `0` with the separate ops but `2^-11` with the fused epilogue.
-On the [Qwen2 layer-0 Q/K/V benchmark](https://github.com/xadupre/onnx-light-cuda/issues/24),
-the epilogue changed 18–23% of FP16 projection values at 4,096 tokens and did
-not improve single-token decode.
-
 ### CUDA model benchmarks
 
 From the source checkout, benchmark a local ONNX LLM with past/present KV caches
