@@ -11,6 +11,7 @@ Shape/axes control tensors may remain on the host.
     :maxdepth: 2
 
     getting_started
+    technical_details
     auto_examples/index
     api/index
     changelog
