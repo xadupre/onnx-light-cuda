@@ -155,6 +155,14 @@ PYTHONPATH=$PWD:$PYTHONPATH python -m tools_ol_cuda.benchmark_model_generate /pa
     --prompt-length 256 --new-tokens 10 --warmup 2 --repeat 10
 ```
 
+Pass `--optimize-cuda` to either benchmark to fuse static weight transposes
+and omit unused optional RMS outputs for onnx-light-cuda. ONNX Runtime still
+receives the original graph, and neither benchmark rewrites the model files.
+For greedy generation, add `--last-token-logits` to project only the final
+token through a compatible CUDA LM head. This leaves KV caches unchanged.
+ONNX Runtime still computes all logits, so timings compare the time to generate
+the same tokens, not the time to compute the same output tensors.
+
 Both benchmarks print progress on stderr by default. `-v` adds session details,
 `-vv` adds per-run timings, and `--quiet` keeps only the final report on stdout.
 In the forward-pass benchmark, the first warmup also supplies the outputs for

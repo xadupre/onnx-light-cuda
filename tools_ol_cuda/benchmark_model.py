@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Compare LLM prefill and one-token decode on two CUDA runtimes using a local model.
 
-The model is used unchanged, at its native FLOAT or FLOAT16 precision. Every run
+The model is used at its native FLOAT or FLOAT16 precision. Every run
 uses the prompt and all KV caches produced by the ONNX Runtime CUDA reference.
 Inputs are copied to the GPU once and outputs stay on the GPU: the timings only
 measure the forward pass (ONNX Runtime through IOBinding, onnx-light-cuda followed
 by a device synchronization).
+
+With ``--optimize-cuda``, onnx-light-cuda optimizes an in-memory copy;
+ONNX Runtime still receives the original model.
 
 Example: ``python -m tools_ol_cuda.benchmark_model model.onnx``.
 """
@@ -54,6 +57,14 @@ def _add_progress_options(parser):
         const=0,
         dest="verbose",
         help="Hide benchmark progress on stderr (the final report is still printed)",
+    )
+
+
+def _add_cuda_optimization_option(parser):
+    parser.add_argument(
+        "--optimize-cuda",
+        action="store_true",
+        help="Run onnx-light-cuda with an optimized in-memory copy of the graph",
     )
 
 
@@ -172,7 +183,7 @@ class _OrtRunner:
 class _CudaRunner:
     """Runs onnx-light-cuda with every data tensor on the GPU."""
 
-    def __init__(self, model, feeds, names):
+    def __init__(self, model, feeds, names, *, optimize=False, last_token_logits=False):
         from onnx_light import onnx_lib
         from onnx_light.onnx_py._onnxpykernels import runtime
 
@@ -181,6 +192,8 @@ class _CudaRunner:
         self.olc = olc
         self.names = names
         proto = onnx_lib.load(str(model), load_external_data=False)
+        if optimize or last_token_logits:
+            proto = olc.optimize_model_for_cuda(proto, last_token_logits=last_token_logits)
         opset = next(o.version for o in proto.opset_import if o.domain in ("", "ai.onnx"))
         self.arena = olc.CudaArena()
         self.context = olc.make_runtime_context(
@@ -188,9 +201,16 @@ class _CudaRunner:
         )
         self.context.release_intermediates = True
         olc.set_kernel_usage_recording(self.context, True)
+        gather_indices = {
+            node.input[1]
+            for node in proto.graph.node
+            if node.domain in ("", "ai.onnx")
+            and node.op_type == "Gather"
+            and len(node.input) == 2
+        }
         for initializer in proto.graph.initializer:
             # Shape kernels (Reshape, Unsqueeze) read small INT64 control tensors on the host.
-            if initializer.data_type == 7:
+            if initializer.data_type == 7 and initializer.name not in gather_indices:
                 tensor = runtime.tensor_from_proto(initializer)
             else:
                 array = onnx_lib.numpy_helper.to_array(
@@ -360,8 +380,8 @@ def _measure_backend(
     dtype,
     allow_mismatch=False,
     verbose=0,
+    optimize_cuda=False,
 ):
-    runner_type = _OrtRunner if backend == "onnxruntime" else _CudaRunner
     results = {}
     mismatches = {}
     for phase in ("prefill", "decode"):
@@ -373,7 +393,10 @@ def _measure_backend(
             _progress(verbose, f"{label}: initializing session and binding inputs")
             started = perf_counter()
             try:
-                runner = runner_type(model, feeds, expected.files)
+                if backend == "onnx-light-cuda":
+                    runner = _CudaRunner(model, feeds, expected.files, optimize=optimize_cuda)
+                else:
+                    runner = _OrtRunner(model, feeds, expected.files)
                 _progress(
                     verbose,
                     f"{label}: session ready in {perf_counter() - started:.2f} s",
@@ -429,6 +452,7 @@ def main(argv=None):
     parser.add_argument("--warmup", type=int, default=10)
     parser.add_argument("--repeat", type=int, default=50)
     _add_progress_options(parser)
+    _add_cuda_optimization_option(parser)
     parser.add_argument(
         "--allow-mismatch",
         action="store_true",
@@ -473,6 +497,7 @@ def main(argv=None):
                 dtype,
                 args.allow_mismatch,
                 args.verbose,
+                args.optimize_cuda,
             )
             if "unsupported" in timings[backend]:
                 _progress(
@@ -485,6 +510,8 @@ def main(argv=None):
         f"Batch 1, {args.prompt_length} prompt tokens, {dtype}, CUDA, "
         f"{args.warmup} warmups, {args.repeat} runs; median latency."
     )
+    if args.optimize_cuda:
+        print("onnx-light-cuda: CUDA graph optimizations enabled.")
     for phase, shapes in input_shapes.items():
         print(f"{phase} inputs:")
         for name, shape in list(shapes.items())[:5]:
