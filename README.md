@@ -130,7 +130,9 @@ reject host inputs rather than falling back to CPU computation.
 `optimize_model_for_cuda(model)` fuses `MatMul` operations whose right-hand
 operand is an exclusive transpose of a static 2-D initializer. cuBLAS consumes
 the original weight with a transpose flag, so the large transposed weight is
-never materialized or copied for each inference.
+never materialized or copied for each inference. It also fuses unshared
+`Sigmoid` → `Mul` → `Mul` SwiGLU blocks without changing the rounding of their
+intermediate values.
 
 ### CUDA model benchmarks
 
@@ -156,8 +158,9 @@ PYTHONPATH=$PWD:$PYTHONPATH python -m tools_ol_cuda.benchmark_model_generate /pa
 ```
 
 Pass `--optimize-cuda` to either benchmark to fuse static weight transposes
-and omit unused optional RMS outputs for onnx-light-cuda. ONNX Runtime still
-receives the original graph, and neither benchmark rewrites the model files.
+and SwiGLU blocks and omit unused optional RMS outputs for onnx-light-cuda.
+ONNX Runtime still receives the original graph, and neither benchmark
+rewrites the model files.
 For greedy generation, add `--last-token-logits` to project only the final
 token through a compatible CUDA LM head. This leaves KV caches unchanged.
 ONNX Runtime still computes all logits, so timings compare the time to generate

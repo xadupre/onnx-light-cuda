@@ -260,6 +260,18 @@ class TestTransformer(unittest.TestCase):
         expected = 0.5 * a * (1 + np.tanh(np.sqrt(2 / np.pi) * (a + 0.044715 * a**3))) * b
         np.testing.assert_allclose(y, expected, rtol=2e-6)
 
+    def test_cuda_swiglu_preserves_primitive_rounding_with_broadcast(self):
+        rng = np.random.default_rng(42)
+        for dtype in DTYPES:
+            with self.subTest(dtype=dtype):
+                gate = rng.uniform(-12, 12, (2, 1, 23)).astype(dtype)
+                up = rng.normal(size=(1, 3, 23)).astype(dtype)
+                (sigmoid,) = self.run_op("Sigmoid", {"x": gate})
+                (silu,) = self.run_op("Mul", {"a": gate, "b": sigmoid})
+                (expected,) = self.run_op("Mul", {"a": silu, "b": up})
+                (actual,) = self.run_op("SwiGLU", {"a": gate, "b": up}, domain="onnx_light_cuda")
+                np.testing.assert_array_equal(actual, expected)
+
     def test_gather_transpose_expand(self):
         indices = np.array([[2, -1], [0, 1]], dtype=np.int64)
         for dtype in DTYPES:

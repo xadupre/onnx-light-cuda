@@ -13,6 +13,40 @@ import onnx_light_cuda as olc
 
 
 class TestModelOptimization(unittest.TestCase):
+    def test_swiglu_fuses_only_unshared_intermediates(self):
+        for shared in (None, "sigmoid", "silu"):
+            with self.subTest(shared=shared):
+                graph = helper.make_graph(
+                    [
+                        helper.make_node("Sigmoid", ["gate"], ["sigmoid"]),
+                        helper.make_node("Mul", ["sigmoid", "gate"], ["silu"]),
+                        helper.make_node("Mul", ["up", "silu"], ["y"]),
+                    ],
+                    "swiglu",
+                    [
+                        helper.make_tensor_value_info("gate", 10, [2, 1, 7]),
+                        helper.make_tensor_value_info("up", 10, [1, 3, 7]),
+                    ],
+                    [helper.make_tensor_value_info("y", 10, [2, 3, 7])],
+                )
+                if shared:
+                    graph.output.append(helper.make_tensor_value_info(shared, 10, [2, 1, 7]))
+                model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 24)])
+
+                optimized = olc.optimize_model_for_cuda(model)
+
+                self.assertEqual(len(model.graph.node), 3)
+                if shared:
+                    self.assertEqual(
+                        [node.op_type for node in optimized.graph.node], ["Sigmoid", "Mul", "Mul"]
+                    )
+                else:
+                    (node,) = optimized.graph.node
+                    self.assertEqual((node.domain, node.op_type), ("onnx_light_cuda", "SwiGLU"))
+                    self.assertEqual(list(node.input), ["gate", "up"])
+                    self.assertEqual(list(node.output), ["y"])
+                    self.assertEqual(optimized.opset_import[-1].domain, "onnx_light_cuda")
+
     def test_last_token_logits_preserves_original_shape_and_rejects_shared_logits(self):
         graph = helper.make_graph(
             [helper.make_node("MatMul", ["x", "weights"], ["logits"])],
