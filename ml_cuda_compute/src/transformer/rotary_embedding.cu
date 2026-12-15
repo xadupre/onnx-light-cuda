@@ -5,6 +5,8 @@
 #include "kernel_common.cuh"
 #include "ml_cuda_compute/transformer/rotary_embedding.h"
 
+#include <type_traits>
+
 namespace ml_cuda_compute {
 using namespace kernel_detail;
 namespace {
@@ -25,8 +27,15 @@ __global__ void RotaryKernel(const T *x, const T *cos, const T *sin, T *y, int64
     bool second = interleaved ? d % 2 : d >= half;
     int64_t partner = interleaved ? (second ? d - 1 : d + 1) : (second ? d - half : d + half);
     int64_t cache = (b * sequence + s) * half + (interleaved ? d / 2 : d % half);
-    y[i] = Write<T>(Read(x, i) * Read(cos, cache) +
-                    (second ? 1.f : -1.f) * Read(x, i - d + partner) * Read(sin, cache));
+    if constexpr (std::is_same_v<T, __half>) {
+      // Match ONNX Runtime CUDA: round the sine term before the FP16 FMA.
+      const auto other = x[i - d + partner];
+      const auto sine_term = __hmul_rn(second ? other : __hneg(other), sin[cache]);
+      y[i] = __hfma(x[i], cos[cache], sine_term);
+    } else {
+      y[i] = Write<T>(Read(x, i) * Read(cos, cache) +
+                      (second ? 1.f : -1.f) * Read(x, i - d + partner) * Read(sin, cache));
+    }
   }
 }
 
