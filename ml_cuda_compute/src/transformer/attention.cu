@@ -553,7 +553,7 @@ void Attention(const void *q, const void *k, const void *v, const void *mask, bo
     else
       SplitDecodeKernel<false><<<blocks, kHeadWidth>>>(query, keys, values, nullptr, false,
                                                        workspace, heads, kv_heads, rows, total,
-                                                       splits, scale, {});
+                                                       splits, scale, BroadcastLayout{});
     detail::Check(cudaGetLastError(), "Attention split decode");
     MergeDecodeKernel<<<static_cast<int>(std::min<int64_t>(rows, 4096)), kHeadWidth>>>(
         workspace, static_cast<__half *>(y), rows, splits);
