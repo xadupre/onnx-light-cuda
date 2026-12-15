@@ -547,25 +547,34 @@ class TestTransformer(unittest.TestCase):
         allowed = rng.random((2, 1, 1, past + 1)) > 0.1
         allowed[0, ..., :128] = False
         allowed[1, ...] = False
-        full_k = np.repeat(np.concatenate((pk, k), axis=2).astype(np.float32), 2, axis=1)
-        full_v = np.repeat(np.concatenate((pv, v), axis=2).astype(np.float32), 2, axis=1)
+        expected_k = np.concatenate((pk, k), axis=2)
+        expected_v = np.concatenate((pv, v), axis=2)
+        full_k = np.repeat(expected_k.astype(np.float32), 2, axis=1)
+        full_v = np.repeat(expected_v.astype(np.float32), 2, axis=1)
         scores = q.astype(np.float32) @ full_k.swapaxes(-1, -2) / np.float32(np.sqrt(width))
-        scores = np.where(allowed, scores, -np.inf)
-        maximum = scores.max(axis=-1, keepdims=True)
-        weights = np.exp(scores - np.where(np.isfinite(maximum), maximum, 0))
-        denom = weights.sum(axis=-1, keepdims=True)
-        expected = (weights / np.where(denom == 0, 1, denom)) @ full_v
 
-        for heads_first in (True, False):
-            with self.subTest(heads_first=heads_first):
+        for heads_first, mask_kind in ((True, "bool"), (False, "additive"), (False, "batch")):
+            with self.subTest(heads_first=heads_first, mask=mask_kind):
 
                 def layout(x):
                     return x if heads_first else x.reshape(2, 1, -1)
 
-                mask = (
-                    allowed if heads_first else np.where(allowed, 0, -np.inf).astype(np.float16)
+                keep = (
+                    np.array([True, False])[:, None, None, None]
+                    if mask_kind == "batch"
+                    else allowed
                 )
-                (y,) = self.run_op(
+                mask = (
+                    np.where(keep, 0, -np.inf).astype(np.float16)
+                    if mask_kind == "additive"
+                    else keep
+                )
+                masked_scores = np.where(keep, scores, -np.inf)
+                maximum = masked_scores.max(axis=-1, keepdims=True)
+                weights = np.exp(masked_scores - np.where(np.isfinite(maximum), maximum, 0))
+                denom = weights.sum(axis=-1, keepdims=True)
+                expected = (weights / np.where(denom == 0, 1, denom)) @ full_v
+                y, present_k, present_v = self.run_op(
                     "Attention",
                     {
                         "q": layout(q),
@@ -575,12 +584,15 @@ class TestTransformer(unittest.TestCase):
                         "pk": pk,
                         "pv": pv,
                     },
+                    outputs=("y", "present_k", "present_v"),
                     q_num_heads=heads,
                     kv_num_heads=kv_heads,
                     is_causal=1,
                 )
                 self.close(y, layout(expected), np.float16)
                 np.testing.assert_array_equal(y[1], 0)
+                np.testing.assert_array_equal(present_k, expected_k)
+                np.testing.assert_array_equal(present_v, expected_v)
 
     def test_tiled_fp16_attention_across_query_and_key_tiles(self):
         rng = np.random.default_rng(42)
