@@ -53,8 +53,22 @@ Run a model
     runtime.RuntimeSession(model).run(context)
     print(olc.to_host(context.get("y")))  # [1. 2. 3.]
 
+C++ only
+--------
+
+``ml_cuda_compute`` is a standalone static library exposing the CUDA kernels
+without any dependency on onnx-light:
+
+.. code-block:: cmake
+
+    find_package(onnx_light_cuda CONFIG REQUIRED)
+    target_link_libraries(app PRIVATE onnx_light_cuda::ml_cuda_compute)
+
+Technical details
+-----------------
+
 CUDA graph optimization
------------------------
+~~~~~~~~~~~~~~~~~~~~~~~
 
 ``onnx_light_cuda.optimize_model_for_cuda(model)`` optimizes an in-memory
 copy of the ONNX model without modifying the original.
@@ -69,14 +83,3 @@ with the fused epilogue.
 On the `Qwen2 layer-0 Q/K/V benchmark <https://github.com/xadupre/onnx-light-cuda/issues/24>`_,
 the epilogue changed 18 to 23% of FP16 projection values at 4,096 tokens
 and did not improve single-token decode.
-
-C++ only
---------
-
-``ml_cuda_compute`` is a standalone static library exposing the CUDA kernels
-without any dependency on onnx-light:
-
-.. code-block:: cmake
-
-    find_package(onnx_light_cuda CONFIG REQUIRED)
-    target_link_libraries(app PRIVATE onnx_light_cuda::ml_cuda_compute)
