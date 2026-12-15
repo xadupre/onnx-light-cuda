@@ -46,8 +46,13 @@ sphinx-copybutton = "*"
 sphinx-gallery = "*"
 
 [tasks]
-# onnx-light is not packaged on conda-forge: build main from source.
-onnx-light = "test -d build/onnx-light || git clone --depth 1 --branch main https://github.com/xadupre/onnx-light.git build/onnx-light; pip install --no-build-isolation -C wheel.py-api=cp312 build/onnx-light"
+# onnx-light is not packaged on conda-forge: build the pinned release from source.
+onnx-light = """
+version=$(python tools_ol_cuda/onnx_light_release.py version) &&
+source_dir="build/onnx-light-$version" &&
+(test -d "$source_dir" || python tools_ol_cuda/onnx_light_release.py clone "$source_dir") &&
+pip install --no-build-isolation -C wheel.py-api=cp312 "$source_dir"
+"""
 build = { cmd = "python setup.py build_ext --inplace --cpp-tests --onnx-light-source", depends-on = ["onnx-light"] }
 test = { cmd = "pytest --durations=10 unittests", depends-on = ["build"], env = { PYTHONPATH = "$PIXI_PROJECT_ROOT" } }
 lint = "ruff check . && ruff format --check . && black --check ."
