@@ -5,9 +5,29 @@
 #include "kernel_common.cuh"
 #include "ml_cuda_compute/math/rms_normalization.h"
 
+#include <type_traits>
+
 namespace ml_cuda_compute {
 using namespace kernel_detail;
 namespace {
+template <typename T>
+__device__ float ResidualValue(const T *x, const T *skip, const T *bias, int64_t i, int64_t d) {
+  float value = Read(x, i);
+  if constexpr (!std::is_same_v<T, float>) {
+    if (skip) {
+      // Form the residual in the input dtype before accumulating in FP32.
+      if (bias)
+        value = static_cast<float>(Write<T>(value + Read(bias, d)));
+      return static_cast<float>(Write<T>(value + Read(skip, i)));
+    }
+  }
+  if (skip)
+    value += Read(skip, i);
+  if (bias)
+    value += Read(bias, d);
+  return value;
+}
+
 template <typename T>
 __global__ void RMSKernel(const T *x, const T *scale, const T *skip, const T *bias, T *y, T *sum,
                           float *mean, float *inv_rms, int64_t rows, int64_t width, float epsilon) {
@@ -16,11 +36,7 @@ __global__ void RMSKernel(const T *x, const T *scale, const T *skip, const T *bi
     float total = 0;
     for (int64_t d = threadIdx.x; d < width; d += blockDim.x) {
       int64_t i = row * width + d;
-      float value = Read(x, i);
-      if (skip)
-        value += Read(skip, i);
-      if (bias)
-        value += Read(bias, d);
+      float value = ResidualValue(x, skip, bias, i, d);
       if (sum)
         sum[i] = Write<T>(value);
       total += value * value;
@@ -39,12 +55,11 @@ __global__ void RMSKernel(const T *x, const T *scale, const T *skip, const T *bi
       inv_rms[row] = inv;
     for (int64_t d = threadIdx.x; d < width; d += blockDim.x) {
       int64_t i = row * width + d;
-      float value = Read(x, i);
-      if (skip)
-        value += Read(skip, i);
-      if (bias)
-        value += Read(bias, d);
-      y[i] = Write<T>(value * inv * Read(scale, d));
+      float normalized = ResidualValue(x, skip, bias, i, d) * inv;
+      // ONNX RMSNormalization casts the normalized value back before scaling.
+      if (!skip && !bias)
+        normalized = static_cast<float>(Write<T>(normalized));
+      y[i] = Write<T>(normalized * Read(scale, d));
     }
     __syncthreads();
   }

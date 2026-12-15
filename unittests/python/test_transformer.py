@@ -349,6 +349,43 @@ class TestTransformer(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must reside on the context's GPU"):
             self.run_op("Sigmoid", {"x": np.ones((3,), dtype=np.float32)}, host=("x",))
 
+    def test_rms_normalization_rounds_before_scaling(self):
+        x = np.array([[0.1, -0.2, 0.3, -0.4], [2, 3, 5, 7]], dtype=np.float16)
+        scale = np.array([0.75, 1.3, -1.7, 2.1], dtype=np.float16)
+        xf = x.astype(np.float32)
+        normalized = xf / np.sqrt(np.mean(xf * xf, axis=-1, keepdims=True) + 1e-6)
+        expected = normalized.astype(x.dtype) * scale
+
+        (y,) = self.run_op("RMSNormalization", {"x": x, "scale": scale}, epsilon=1e-6)
+
+        np.testing.assert_array_equal(y, expected)
+
+    def test_skip_rms_normalization_uses_rounded_residual(self):
+        x = np.array([[0.1, -0.2, 0.3, -0.4], [2, 3, 5, 7]], dtype=np.float16)
+        skip = np.array([[0.2, -0.3, 1.3, 0.1], [-0.1, 0.2, -0.3, 0.4]], dtype=np.float16)
+        gamma = np.array([0.75, 1.3, -1.7, 2.1], dtype=np.float16)
+        bias = np.array([-0.3, 0.2, -0.7, 0.1], dtype=np.float16)
+        for with_bias in (False, True):
+            with self.subTest(with_bias=with_bias):
+                feeds = {"x": x, "skip": skip, "gamma": gamma}
+                if with_bias:
+                    feeds["bias"] = bias
+                expected_residual = (x + bias if with_bias else x) + skip
+                residual32 = expected_residual.astype(np.float32)
+                rms = np.sqrt(np.mean(residual32 * residual32, axis=-1, keepdims=True) + 1e-6)
+                expected = (residual32 / rms * gamma).astype(np.float16)
+
+                y, residual = self.run_op(
+                    "SkipSimplifiedLayerNormalization",
+                    feeds,
+                    outputs=("y", "", "", "residual"),
+                    domain="com.microsoft",
+                    epsilon=1e-6,
+                )
+
+                np.testing.assert_array_equal(y, expected)
+                np.testing.assert_array_equal(residual, expected_residual)
+
     def test_normalization_and_fused_residual(self):
         rng = np.random.default_rng(0)
         for dtype in DTYPES:
@@ -360,11 +397,8 @@ class TestTransformer(unittest.TestCase):
                 xf = x.astype(np.float32)
                 scale = gamma.astype(np.float32)
                 (y,) = self.run_op("RMSNormalization", {"x": x, "scale": gamma}, epsilon=1e-6)
-                self.close(
-                    y,
-                    xf / np.sqrt(np.mean(xf * xf, axis=-1, keepdims=True) + 1e-6) * scale,
-                    dtype,
-                )
+                normalized = xf / np.sqrt(np.mean(xf * xf, axis=-1, keepdims=True) + 1e-6)
+                self.close(y, normalized.astype(dtype).astype(np.float32) * scale, dtype)
                 y, mean, inv, residual = self.run_op(
                     "SkipSimplifiedLayerNormalization",
                     {"x": x, "skip": skip, "gamma": gamma, "bias": bias},
@@ -372,7 +406,11 @@ class TestTransformer(unittest.TestCase):
                     domain="com.microsoft",
                     epsilon=1e-6,
                 )
-                summed = xf + skip.astype(np.float32) + bias.astype(np.float32)
+                if dtype == np.float32:
+                    summed = xf + skip + bias
+                else:
+                    biased = (xf + bias.astype(np.float32)).astype(dtype).astype(np.float32)
+                    summed = (biased + skip.astype(np.float32)).astype(dtype).astype(np.float32)
                 expected_inv = 1 / np.sqrt(
                     np.mean(summed * summed, axis=-1, keepdims=True) + 1e-6
                 )
