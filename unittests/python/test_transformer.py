@@ -536,6 +536,52 @@ class TestTransformer(unittest.TestCase):
                     expected = probs @ values
                     self.close(y, layout(expected), dtype)
 
+    def test_split_fp16_decode_with_gqa_and_masked_splits(self):
+        rng = np.random.default_rng(42)
+        heads, kv_heads, past, width = 4, 2, 1025, 128
+        q = rng.normal(size=(2, heads, 1, width)).astype(np.float16)
+        k = rng.normal(size=(2, kv_heads, 1, width)).astype(np.float16)
+        v = rng.normal(size=k.shape).astype(np.float16)
+        pk = rng.normal(size=(2, kv_heads, past, width)).astype(np.float16)
+        pv = rng.normal(size=pk.shape).astype(np.float16)
+        allowed = rng.random((2, 1, 1, past + 1)) > 0.1
+        allowed[0, ..., :128] = False
+        allowed[1, ...] = False
+        full_k = np.repeat(np.concatenate((pk, k), axis=2).astype(np.float32), 2, axis=1)
+        full_v = np.repeat(np.concatenate((pv, v), axis=2).astype(np.float32), 2, axis=1)
+        scores = q.astype(np.float32) @ full_k.swapaxes(-1, -2) / np.float32(np.sqrt(width))
+        scores = np.where(allowed, scores, -np.inf)
+        maximum = scores.max(axis=-1, keepdims=True)
+        weights = np.exp(scores - np.where(np.isfinite(maximum), maximum, 0))
+        denom = weights.sum(axis=-1, keepdims=True)
+        expected = (weights / np.where(denom == 0, 1, denom)) @ full_v
+
+        for heads_first in (True, False):
+            with self.subTest(heads_first=heads_first):
+
+                def layout(x):
+                    return x if heads_first else x.reshape(2, 1, -1)
+
+                mask = (
+                    allowed if heads_first else np.where(allowed, 0, -np.inf).astype(np.float16)
+                )
+                (y,) = self.run_op(
+                    "Attention",
+                    {
+                        "q": layout(q),
+                        "k": layout(k),
+                        "v": layout(v),
+                        "mask": mask,
+                        "pk": pk,
+                        "pv": pv,
+                    },
+                    q_num_heads=heads,
+                    kv_num_heads=kv_heads,
+                    is_causal=1,
+                )
+                self.close(y, layout(expected), np.float16)
+                np.testing.assert_array_equal(y[1], 0)
+
     def test_tiled_fp16_attention_across_query_and_key_tiles(self):
         rng = np.random.default_rng(42)
         heads, kv_heads, seq, past, width = 4, 2, 19, 53, 128
