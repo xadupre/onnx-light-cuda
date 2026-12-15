@@ -222,6 +222,30 @@ int LayoutMode(const BroadcastLayout &layout) {
   return dense ? 1 : scalar ? 0 : -1;
 }
 
+int64_t RowBiasWidth(const BroadcastLayout &layout) {
+  const int last = layout.rank - 1;
+  if (last < 1 || layout.strides[last] != 1)
+    return 0;
+  for (int d = 0; d < last; ++d)
+    if (layout.dims[d] != 1 && layout.strides[d] != 0)
+      return 0;
+  return layout.dims[last];
+}
+
+template <typename T, bool BiasFirst>
+__global__ void RowBiasAddKernel(const T *data, const T *bias, T *out, int64_t columns,
+                                 int64_t tiles_per_row, int64_t tiles) {
+  for (int64_t tile = blockIdx.x; tile < tiles; tile += gridDim.x) {
+    const int64_t col = (tile % tiles_per_row) * blockDim.x + threadIdx.x;
+    if (col >= columns)
+      continue;
+    const int64_t i = (tile / tiles_per_row) * columns + col;
+    const auto x = static_cast<ComputeType<T>>(data[i]);
+    const auto b = static_cast<ComputeType<T>>(bias[col]);
+    out[i] = static_cast<T>(BiasFirst ? b + x : x + b);
+  }
+}
+
 template <BinaryOp op, typename L, typename R, typename Y>
 __global__ void BinaryKernel(const L *a, const R *b, Y *y, int64_t n, BroadcastLayout la,
                              BroadcastLayout lb, int am, int bm, int32_t *error, float alpha) {
@@ -247,9 +271,30 @@ struct Arguments {
     using Y = std::conditional_t<Comparison(op), bool, L>;
     if (!count)
       return;
-    BinaryKernel<op><<<Blocks(count), kThreads>>>(
-        static_cast<const L *>(a), static_cast<const R *>(b), static_cast<Y *>(y), count, la, lb,
-        LayoutMode(la), LayoutMode(lb), error, alpha);
+    const int am = LayoutMode(la), bm = LayoutMode(lb);
+    if constexpr (op == BinaryOp::Add && (kLowPrecision<L> || std::is_same_v<L, float>)) {
+      const bool bias_first = am == -1 && bm == 1;
+      const int64_t columns = bias_first            ? RowBiasWidth(la)
+                              : am == 1 && bm == -1 ? RowBiasWidth(lb)
+                                                    : 0;
+      if (columns >= kThreads && count % columns == 0) {
+        const int64_t tiles_per_row = 1 + (columns - 1) / kThreads;
+        const int64_t tiles = count / columns * tiles_per_row;
+        const int blocks = static_cast<int>(std::min<int64_t>(tiles, 4096));
+        if (bias_first)
+          RowBiasAddKernel<L, true>
+              <<<blocks, kThreads>>>(static_cast<const L *>(b), static_cast<const L *>(a),
+                                     static_cast<L *>(y), columns, tiles_per_row, tiles);
+        else
+          RowBiasAddKernel<L, false>
+              <<<blocks, kThreads>>>(static_cast<const L *>(a), static_cast<const L *>(b),
+                                     static_cast<L *>(y), columns, tiles_per_row, tiles);
+        return;
+      }
+    }
+    BinaryKernel<op><<<Blocks(count), kThreads>>>(static_cast<const L *>(a),
+                                                  static_cast<const R *>(b), static_cast<Y *>(y),
+                                                  count, la, lb, am, bm, error, alpha);
   }
 };
 
