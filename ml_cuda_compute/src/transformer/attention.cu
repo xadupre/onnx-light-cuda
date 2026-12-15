@@ -199,10 +199,138 @@ constexpr int kTileThreads = kHeadWidth;
 constexpr int kTileWarps = kTileThreads / 32;
 constexpr int kKeyTile = kMma * kTileWarps;
 constexpr int kLanesPerRow = kTileThreads / kMma;
+constexpr int kDecodeKeys = 128;
+constexpr int kMinSplitDecodeKeys = 1024;
+constexpr int kDecodePartialFloats = kHeadWidth + 2;
 
 bool UsesTiledAttention(ScalarType type, int64_t sequence, int64_t width, int64_t value_width) {
   return type == ScalarType::Float16 && sequence >= kMma && width == kHeadWidth &&
          value_width == kHeadWidth;
+}
+
+bool UsesSplitDecode(ScalarType type, int64_t sequence, int64_t total, int64_t width,
+                     int64_t value_width) {
+  return type == ScalarType::Float16 && sequence == 1 && total >= kMinSplitDecodeKeys &&
+         width == kHeadWidth && value_width == kHeadWidth;
+}
+
+int64_t DecodeSplits(int64_t total) { return 1 + (total - 1) / kDecodeKeys; }
+
+__device__ float WarpSum(float value) {
+  for (int delta = warpSize / 2; delta; delta /= 2)
+    value += __shfl_xor_sync(0xffffffff, value, delta);
+  return value;
+}
+
+__device__ float WarpMax(float value) {
+  for (int delta = warpSize / 2; delta; delta /= 2)
+    value = fmaxf(value, __shfl_xor_sync(0xffffffff, value, delta));
+  return value;
+}
+
+__global__ void SplitDecodeKernel(const __half *q, const __half *k, const __half *v,
+                                  const void *mask, bool bool_mask, float *workspace, int64_t heads,
+                                  int64_t kv_heads, int64_t rows, int64_t total, int64_t splits,
+                                  float scale, BroadcastLayout mask_layout) {
+  __shared__ float query[kHeadWidth], scores[kDecodeKeys];
+  __shared__ float maximum, denominator;
+  const int d = threadIdx.x, lane = d % warpSize, warp = d / warpSize;
+  for (int64_t block = blockIdx.x; block < rows * splits; block += gridDim.x) {
+    const int64_t row = block / splits;
+    const int64_t start = (block % splits) * kDecodeKeys;
+    const int count = static_cast<int>(min(int64_t{kDecodeKeys}, total - start));
+    const int64_t kv_row = row / (heads / kv_heads) * total + start;
+    query[d] = __half2float(q[row * kHeadWidth + d]);
+    __syncthreads();
+
+    for (int t = warp; t < count; t += kHeadWidth / warpSize) {
+      float dot = 0.f;
+      for (int i = lane; i < kHeadWidth; i += warpSize)
+        dot += query[i] * __half2float(k[(kv_row + t) * kHeadWidth + i]);
+      dot = WarpSum(dot);
+      if (lane == 0) {
+        float score = dot * scale;
+        if (mask) {
+          const int64_t mi = Offset(row * total + start + t, mask_layout);
+          score += bool_mask ? (static_cast<const bool *>(mask)[mi] ? 0.f : -INFINITY)
+                             : __half2float(static_cast<const __half *>(mask)[mi]);
+        }
+        scores[t] = score;
+      }
+    }
+    __syncthreads();
+
+    if (warp == 0) {
+      float largest = -INFINITY;
+      for (int t = lane; t < count; t += warpSize)
+        largest = fmaxf(largest, scores[t]);
+      largest = WarpMax(largest);
+      float sum = 0.f;
+      for (int t = lane; t < count; t += warpSize) {
+        const float p = largest == -INFINITY ? 0.f : expf(scores[t] - largest);
+        scores[t] = p;
+        sum += p;
+      }
+      sum = WarpSum(sum);
+      if (lane == 0) {
+        maximum = largest;
+        denominator = sum;
+      }
+    }
+    __syncthreads();
+
+    float *partial = workspace + block * kDecodePartialFloats;
+    float value = 0.f;
+    if (denominator != 0.f) {
+      for (int t = 0; t < count; ++t)
+        value += scores[t] * __half2float(v[(kv_row + t) * kHeadWidth + d]);
+    }
+    partial[d] = value;
+    if (d == 0) {
+      // Merge the value sum and softmax denominator using the same tile-local maximum.
+      partial[kHeadWidth] = maximum;
+      partial[kHeadWidth + 1] = denominator;
+    }
+    __syncthreads();
+  }
+}
+
+__global__ void MergeDecodeKernel(const float *workspace, __half *y, int64_t rows, int64_t splits) {
+  __shared__ float maximum, denominator;
+  const int d = threadIdx.x;
+  for (int64_t row = blockIdx.x; row < rows; row += gridDim.x) {
+    const float *partials = workspace + row * splits * kDecodePartialFloats;
+    if (d < warpSize) {
+      float largest = -INFINITY;
+      for (int64_t split = d; split < splits; split += warpSize)
+        largest = fmaxf(largest, partials[split * kDecodePartialFloats + kHeadWidth]);
+      largest = WarpMax(largest);
+      float sum = 0.f;
+      if (largest != -INFINITY) {
+        for (int64_t split = d; split < splits; split += warpSize) {
+          const float *partial = partials + split * kDecodePartialFloats;
+          sum += expf(partial[kHeadWidth] - largest) * partial[kHeadWidth + 1];
+        }
+      }
+      sum = WarpSum(sum);
+      if (d == 0) {
+        maximum = largest;
+        denominator = sum;
+      }
+    }
+    __syncthreads();
+
+    float value = 0.f;
+    if (denominator != 0.f) {
+      for (int64_t split = 0; split < splits; ++split) {
+        const float *partial = partials + split * kDecodePartialFloats;
+        value += expf(partial[kHeadWidth] - maximum) * partial[d];
+      }
+      value /= denominator;
+    }
+    y[row * kHeadWidth + d] = __float2half(value);
+    __syncthreads();
+  }
 }
 
 __global__ void TiledPrefillKernel(const __half *q, const __half *k, const __half *v,
@@ -338,7 +466,15 @@ __global__ void TiledPrefillKernel(const __half *q, const __half *k, const __hal
 
 bool AttentionNeedsScores(ScalarType type, int64_t sequence, int64_t total, int64_t width,
                           int64_t value_width) {
-  return !UsesTiledAttention(type, sequence, width, value_width) && !UsesFusedAttention(total);
+  return !UsesFusedAttention(total) && !UsesTiledAttention(type, sequence, width, value_width) &&
+         !UsesSplitDecode(type, sequence, total, width, value_width);
+}
+
+int64_t DecodeWorkspaceFloatsPerRow(ScalarType type, int64_t sequence, int64_t total, int64_t width,
+                                    int64_t value_width) {
+  if (!UsesSplitDecode(type, sequence, total, width, value_width))
+    return 0;
+  return DecodeSplits(total) * kDecodePartialFloats;
 }
 
 void AppendKV(const void *past, const void *current, void *present, ScalarType type, int64_t batch,
@@ -354,13 +490,26 @@ void AppendKV(const void *past, const void *current, void *present, ScalarType t
 }
 
 void Attention(const void *q, const void *k, const void *v, const void *mask, bool bool_mask,
-               void *y, float *scores, ScalarType type, int64_t batch, int64_t heads,
+               void *y, float *workspace, ScalarType type, int64_t batch, int64_t heads,
                int64_t kv_heads, int64_t sequence, int64_t total, int64_t width,
                int64_t value_width, float scale, bool causal, bool heads_first,
                BroadcastLayout mask_layout) {
   int64_t rows = batch * heads * sequence, n = rows * total;
   if (!rows)
     return;
+  if (UsesSplitDecode(type, sequence, total, width, value_width)) {
+    // The single query is last in the causal window, so all keys precede or equal it.
+    const int64_t splits = DecodeSplits(total);
+    SplitDecodeKernel<<<static_cast<int>(std::min<int64_t>(rows * splits, 4096)), kHeadWidth>>>(
+        static_cast<const __half *>(q), static_cast<const __half *>(k),
+        static_cast<const __half *>(v), mask, bool_mask, workspace, heads, kv_heads, rows, total,
+        splits, scale, mask_layout);
+    detail::Check(cudaGetLastError(), "Attention split decode");
+    MergeDecodeKernel<<<static_cast<int>(std::min<int64_t>(rows, 4096)), kHeadWidth>>>(
+        workspace, static_cast<__half *>(y), rows, splits);
+    detail::Check(cudaGetLastError(), "Attention merge decode");
+    return;
+  }
   if (UsesTiledAttention(type, sequence, width, value_width)) {
     const int64_t tiles = batch * heads * ((sequence + kMma - 1) / kMma);
     TiledPrefillKernel<<<static_cast<int>(std::min<int64_t>(tiles, 4096)), kTileThreads>>>(
@@ -381,16 +530,16 @@ void Attention(const void *q, const void *k, const void *v, const void *mask, bo
   }
   if (total) {
     DISPATCH((ScoresKernel<<<Blocks(n), kThreads>>>(
-        static_cast<const T *>(q), static_cast<const T *>(k), mask, bool_mask, scores, n, heads,
+        static_cast<const T *>(q), static_cast<const T *>(k), mask, bool_mask, workspace, n, heads,
         kv_heads, sequence, total, width, scale, causal, heads_first, mask_layout)));
     detail::Check(cudaGetLastError(), "Attention scores");
-    SoftmaxKernel<<<static_cast<int>(std::min<int64_t>(rows, 4096)), kThreads>>>(scores, rows,
+    SoftmaxKernel<<<static_cast<int>(std::min<int64_t>(rows, 4096)), kThreads>>>(workspace, rows,
                                                                                  total);
     detail::Check(cudaGetLastError(), "Attention softmax");
   }
   DISPATCH((ValuesKernel<<<Blocks(rows * value_width), kThreads>>>(
-      scores, static_cast<const T *>(v), static_cast<T *>(y), rows * value_width, heads, kv_heads,
-      sequence, total, value_width, heads_first)));
+      workspace, static_cast<const T *>(v), static_cast<T *>(y), rows * value_width, heads,
+      kv_heads, sequence, total, value_width, heads_first)));
   detail::Check(cudaGetLastError(), "Attention values");
 }
 

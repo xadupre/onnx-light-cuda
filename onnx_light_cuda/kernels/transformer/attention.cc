@@ -69,16 +69,23 @@ void TransformerKernel::RunAttention(rt::RuntimeContext &ctx) {
                             present_k.device_data(), type, batch, kh, past, current, width, hf);
   ml_cuda_compute::AppendKV(pv ? pv->device_data() : nullptr, v.device_data(),
                             present_v.device_data(), type, batch, kh, past, current, vw, hf);
-  std::unique_ptr<Tensor> scores;
-  if (ml_cuda_compute::AttentionNeedsScores(type, sequence, total, width, vw)) {
-    scores = std::make_unique<Tensor>(Temporary(ctx, DataType::FLOAT, scores_shape));
+  Tensor workspace;
+  const bool needs_scores = ml_cuda_compute::AttentionNeedsScores(type, sequence, total, width, vw);
+  if (needs_scores) {
+    workspace = Temporary(ctx, DataType::FLOAT, scores_shape);
+  } else {
+    const int64_t floats =
+        ml_cuda_compute::DecodeWorkspaceFloatsPerRow(type, sequence, total, width, vw);
+    if (floats)
+      workspace = Temporary(ctx, DataType::FLOAT, Shape{Count(ys) / vw, floats});
   }
   ml_cuda_compute::Attention(
       q.device_data(), present_k.device_data(), present_v.device_data(),
       mask ? mask->device_data() : nullptr, mask && mask->data_type == DataType::BOOL,
-      y.device_data(), scores ? static_cast<float *>(scores->device_data()) : nullptr, type, batch,
-      heads, kh, sequence, total, width, vw, scale, causal != 0, hf, mask_layout);
-  if (scores)
+      y.device_data(),
+      workspace.is_device_resident() ? static_cast<float *>(workspace.device_data()) : nullptr,
+      type, batch, heads, kh, sequence, total, width, vw, scale, causal != 0, hf, mask_layout);
+  if (needs_scores)
     ml_cuda_compute::Synchronize(sym::GPUIndex(ctx.device()));
   Put(ctx, 0, std::move(y));
   if (HasOutput(1))
