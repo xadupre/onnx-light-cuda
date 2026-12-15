@@ -13,6 +13,62 @@ import onnx_light_cuda as olc
 
 
 class TestModelOptimization(unittest.TestCase):
+    def test_last_token_logits_preserves_original_shape_and_rejects_shared_logits(self):
+        graph = helper.make_graph(
+            [helper.make_node("MatMul", ["x", "weights"], ["logits"])],
+            "last_token_logits",
+            [helper.make_tensor_value_info("x", 1, [1, "sequence", 7])],
+            [helper.make_tensor_value_info("logits", 1, [1, "sequence", 5])],
+            initializer=[numpy_helper.from_array(np.ones((7, 5), dtype=np.float32), "weights")],
+        )
+        model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 24)])
+
+        optimized = olc.optimize_model_for_cuda(model, last_token_logits=True)
+
+        self.assertEqual(
+            model.graph.output[0].type.tensor_type.shape.dim[1].dim_param, "sequence"
+        )
+        dim = optimized.graph.output[0].type.tensor_type.shape.dim[1]
+        self.assertEqual(dim.dim_value, 1)
+        self.assertFalse(dim.HasField("dim_param"))
+
+        model.graph.node.append(helper.make_node("Identity", ["logits"], ["copy"]))
+        model.graph.output.append(helper.make_tensor_value_info("copy", 1, [1, "sequence", 5]))
+        with self.assertRaisesRegex(ValueError, "unshared rank-3 MatMul"):
+            olc.optimize_model_for_cuda(model, last_token_logits=True)
+
+    def test_prunes_unused_rms_outputs_without_shifting_used_outputs(self):
+        graph = helper.make_graph(
+            [
+                helper.make_node(
+                    "SkipSimplifiedLayerNormalization",
+                    ["x", "skip", "scale"],
+                    ["y", "mean", "inv", "residual"],
+                    domain="com.microsoft",
+                ),
+                helper.make_node("Identity", ["residual"], ["z"]),
+            ],
+            "rms_outputs",
+            [
+                helper.make_tensor_value_info("x", 1, [1, 7]),
+                helper.make_tensor_value_info("skip", 1, [1, 7]),
+                helper.make_tensor_value_info("scale", 1, [7]),
+            ],
+            [helper.make_tensor_value_info(name, 1, [1, 7]) for name in ("y", "z")],
+        )
+        model = helper.make_model(
+            graph,
+            opset_imports=[helper.make_opsetid("", 24), helper.make_opsetid("com.microsoft", 1)],
+        )
+
+        optimized = olc.optimize_model_for_cuda(model)
+
+        self.assertEqual(list(model.graph.node[0].output), ["y", "mean", "inv", "residual"])
+        self.assertEqual(list(optimized.graph.node[0].output), ["y", "", "", "residual"])
+        model.graph.output.append(helper.make_tensor_value_info("inv", 1, [1, 1]))
+        optimized = olc.optimize_model_for_cuda(model)
+        self.assertEqual(list(optimized.graph.node[0].output), ["y", "", "inv", "residual"])
+
     def test_fuses_exclusive_static_transposed_matmul_weight(self):
         weight = np.arange(35, dtype=np.float32).reshape(5, 7)
         graph = helper.make_graph(

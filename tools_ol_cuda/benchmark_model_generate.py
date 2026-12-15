@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Compare greedy generation on two CUDA runtimes using a local ONNX model.
 
-The model is used unchanged, at its native precision. Each runtime keeps its
+The model is used at its native precision. Each runtime keeps its
 own KV caches on CUDA and uses the same seed prompt. Timings include input
 binding and greedy token selection; only logits are read back to the host.
+Pass ``--optimize-cuda`` to optimize an in-memory copy of the graph
+for onnx-light-cuda only.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from tools_ol_cuda.benchmark_model import (
     POSITION_IDS_INPUT,
     REQUIRED_TOKEN_INPUTS,
     TOKEN_INPUTS,
+    _add_cuda_optimization_option,
     _add_progress_options,
     _CudaRunner,
     _numpy_dtype,
@@ -115,7 +118,17 @@ def _generate(runner, read_logits, prompt, empty_cache, new_tokens, has_position
 
 
 def _measure_backend(
-    backend, model, cache, prompt, new_tokens, warmup, repeat, verbose, has_position_ids
+    backend,
+    model,
+    cache,
+    prompt,
+    new_tokens,
+    warmup,
+    repeat,
+    verbose,
+    has_position_ids,
+    optimize_cuda=False,
+    last_token_logits=False,
 ):
     _log(verbose, f"{backend}: initializing session and loading weights", level=2)
     names = ["logits", *(present for present, _, _ in cache.values())]
@@ -129,7 +142,9 @@ def _measure_backend(
         runner = _OrtRunner(model, {}, names)
         read_logits = OrtValue.numpy
     else:
-        runner = _CudaRunner(model, {}, names)
+        runner = _CudaRunner(
+            model, {}, names, optimize=optimize_cuda, last_token_logits=last_token_logits
+        )
         read_logits = runner.olc.to_host
 
     if warmup:
@@ -166,6 +181,12 @@ def main(argv=None):
     parser.add_argument("--warmup", type=int, default=2)
     parser.add_argument("--repeat", type=int, default=10)
     _add_progress_options(parser)
+    _add_cuda_optimization_option(parser)
+    parser.add_argument(
+        "--last-token-logits",
+        action="store_true",
+        help="Compute only the last token's logits on CUDA (requires --optimize-cuda)",
+    )
     args = parser.parse_args(argv)
     if min(args.prompt_length, args.repeat) <= 0:
         parser.error("prompt length and repeat must be positive")
@@ -173,6 +194,8 @@ def main(argv=None):
         parser.error("--new-tokens must be at least 2 to measure decode")
     if args.warmup < 0:
         parser.error("--warmup must be nonnegative")
+    if args.last_token_logits and not args.optimize_cuda:
+        parser.error("--last-token-logits requires --optimize-cuda")
 
     model = args.model.resolve(strict=True)
     _log(args.verbose, f"Reading model {model}")
@@ -194,12 +217,18 @@ def main(argv=None):
             args.repeat,
             args.verbose,
             has_position_ids,
+            args.optimize_cuda,
+            args.last_token_logits,
         )
     print(
         f"Batch 1, {args.prompt_length} prompt tokens, {args.new_tokens} greedy tokens, CUDA, "
         f"{args.warmup} warmups, {args.repeat} runs; median latency "
         "(prefill includes the first token, decode is per following token)."
     )
+    if args.optimize_cuda:
+        print("onnx-light-cuda: CUDA graph optimizations enabled.")
+    if args.last_token_logits:
+        print("onnx-light-cuda: last-token logits only; ONNX Runtime computes all logits.")
     print(f"{'Backend':<16} {'Prefill (ms)':>12} {'Decode (ms)':>12}")
     for backend, (_, prefill, decode) in timings.items():
         print(f"{backend:<16} {prefill:12.3f} {decode:12.3f}")

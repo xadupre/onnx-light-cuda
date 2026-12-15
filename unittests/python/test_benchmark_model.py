@@ -113,7 +113,7 @@ def test_cuda_runner_releases_intermediates(local_model):
 
 @pytest.fixture
 def local_model(tmp_path):
-    def make(dtype, with_position_ids=True):
+    def make(dtype, with_position_ids=True, transpose_head=False):
         elem_type = TensorProto.FLOAT16 if dtype == "float16" else TensorProto.FLOAT
         weights = np.arange(64, dtype=np.float32).reshape(16, 4) / 64
         weights[:, -1] += 1
@@ -138,7 +138,11 @@ def local_model(tmp_path):
                         "past_key_values.0.key",
                         "past_key_values.0.value",
                     ],
-                    ["logits", "present.0.key", "present.0.value"],
+                    [
+                        "attention_output" if transpose_head else "logits",
+                        "present.0.key",
+                        "present.0.value",
+                    ],
                     q_num_heads=1,
                     kv_num_heads=1,
                     is_causal=1,
@@ -165,6 +169,17 @@ def local_model(tmp_path):
             ],
             [numpy_helper.from_array(weights.astype(dtype), name="weights")],
         )
+        if transpose_head:
+            head = np.arange(16, dtype=np.float32).reshape(4, 4) / 16
+            graph.initializer.append(numpy_helper.from_array(head.astype(dtype), name="head"))
+            graph.node.extend(
+                [
+                    helper.make_node("Transpose", ["head"], ["transposed_head"], perm=[1, 0]),
+                    helper.make_node(
+                        "MatMul", ["attention_output", "transposed_head"], ["logits"]
+                    ),
+                ]
+            )
         path = tmp_path / "model.onnx"
         save(
             helper.make_model(graph, opset_imports=[helper.make_opsetid("", 24)], ir_version=10),
@@ -249,3 +264,37 @@ def test_forward_without_position_ids(local_model, run_benchmark):
     result = run_benchmark("benchmark_model", model, "--quiet", "--warmup", "0")
     assert "Speedup (ORT / onnx-light-cuda)" in result.stdout
     assert "0 warmups" in result.stdout
+
+
+@pytest.mark.skipif(olc.device_count() == 0, reason="No CUDA device available.")
+def test_cuda_runner_fuses_weight_transpose_only_when_requested(local_model):
+    model = local_model("float32", transpose_head=True)
+    original = {path.name: path.read_bytes() for path in model.parent.iterdir()}
+    feeds = {
+        "input_ids": np.array([[1, 2, 3]], dtype=np.int64),
+        "attention_mask": np.ones((1, 3), dtype=np.int64),
+        "position_ids": np.array([[0, 1, 2]], dtype=np.int64),
+        "past_key_values.0.key": np.empty((1, 1, 0, 4), dtype=np.float32),
+        "past_key_values.0.value": np.empty((1, 1, 0, 4), dtype=np.float32),
+    }
+    results = []
+    for optimize, last_token in ((False, False), (True, False), (True, True)):
+        runner = _CudaRunner(
+            model,
+            feeds,
+            ["logits", "present.0.key", "present.0.value"],
+            optimize=optimize,
+            last_token_logits=last_token,
+        )
+        runner.run()
+        names = runner.olc.used_kernel_names(runner.context)
+        assert ("onnx_light_cuda::MatMulTransposedB" in names) == optimize
+        assert ("onnx_light_cuda::Transpose" in names) != optimize
+        results.append(tuple(runner.outputs()))
+    raw, fused, last = results
+    for original_output, fused_output in zip(raw, fused, strict=True):
+        np.testing.assert_allclose(original_output, fused_output, rtol=3e-5, atol=3e-5)
+    np.testing.assert_allclose(last[0], fused[0][:, -1:, :], rtol=3e-5, atol=3e-5)
+    for original_cache, last_cache in zip(fused[1:], last[1:], strict=True):
+        np.testing.assert_array_equal(original_cache, last_cache)
+    assert {path.name: path.read_bytes() for path in model.parent.iterdir()} == original

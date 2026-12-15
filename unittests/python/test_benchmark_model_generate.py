@@ -35,3 +35,17 @@ def test_generation_without_position_ids(local_model, run_benchmark):
     model = local_model("float32", with_position_ids=False)
     result = run_benchmark("benchmark_model_generate", model, "--new-tokens", "3", "--quiet")
     assert "Speedup (ORT / onnx-light-cuda)" in result.stdout
+
+
+def test_generation_with_last_token_logits(local_model, run_benchmark):
+    model = local_model("float32", transpose_head=True)
+    result = run_benchmark(
+        "benchmark_model_generate",
+        model,
+        "--new-tokens",
+        "3",
+        "--optimize-cuda",
+        "--last-token-logits",
+    )
+    assert "last-token logits only" in result.stdout
+    assert "generated tokens differ" not in result.stdout
