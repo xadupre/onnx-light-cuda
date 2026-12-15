@@ -419,6 +419,22 @@ class TestTransformer(unittest.TestCase):
                 np.testing.assert_array_equal(mean, np.zeros((2, 3, 1), dtype=np.float32))
                 np.testing.assert_allclose(inv, expected_inv, rtol=2e-6, atol=2e-6)
 
+    def test_rotary_fp16_rounds_sine_product_before_fma(self):
+        x = np.array([[[0.1, -0.2, 0.3, -0.4], [2, 3, 5, 7]]], dtype=np.float16)
+        cos = np.array([[[0.75, 0.31], [0.6, 0.8]]], dtype=np.float16)
+        sin = np.array([[[0.66, 0.95], [0.8, 0.6]]], dtype=np.float16)
+        first, second = np.split(x, 2, axis=-1)
+        rotated = np.concatenate((-second, first), axis=-1)
+        sine_product = rotated * np.concatenate((sin, sin), axis=-1)
+        cosine = np.concatenate((cos, cos), axis=-1).astype(np.float32)
+        expected = (x.astype(np.float32) * cosine + sine_product.astype(np.float32)).astype(
+            np.float16
+        )
+
+        (y,) = self.run_op("RotaryEmbedding", {"x": x, "cos": cos, "sin": sin}, num_heads=1)
+
+        np.testing.assert_array_equal(y, expected)
+
     def test_rotary_both_layouts_and_interleaving(self):
         rng = np.random.default_rng(5)
         for dtype in DTYPES:
@@ -431,7 +447,11 @@ class TestTransformer(unittest.TestCase):
                     a = xf[..., :4:2] if interleaved else xf[..., :2]
                     b = xf[..., 1:4:2] if interleaved else xf[..., 2:4]
                     c, s = cos.astype(np.float32)[:, :, None], sin.astype(np.float32)[:, :, None]
-                    real, imag = a * c - b * s, a * s + b * c
+                    sine_real, sine_imag = b * s, a * s
+                    if dtype == np.float16:
+                        sine_real = sine_real.astype(dtype).astype(np.float32)
+                        sine_imag = sine_imag.astype(dtype).astype(np.float32)
+                    real, imag = a * c - sine_real, b * c + sine_imag
                     expected = xf.copy()
                     if interleaved:
                         expected[..., :4:2], expected[..., 1:4:2] = real, imag
