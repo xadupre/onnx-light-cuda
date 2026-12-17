@@ -28,6 +28,14 @@ def _set_cmake_default_define(cmake_args, name, value):
     return [*cmake_args, f"{prefix}{value}"]
 
 
+def _build_ext_cmake_args(cuda_native):
+    cmake_args = _set_cmake_default_define(_cmake_args_from_env(), "CMAKE_BUILD_TYPE", "Release")
+    option = "ONNX_LIGHT_CUDA_NATIVE_ARCHITECTURES"
+    if cuda_native:
+        return _set_cmake_define(cmake_args, option, "ON")
+    return _set_cmake_default_define(cmake_args, option, "OFF")
+
+
 def _default_parallel_jobs():
     """Returns default parallel jobs for CMake builds."""
     cmake_parallel = os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL")
@@ -258,6 +266,7 @@ except ModuleNotFoundError:
         cpp_tests = False
         onnx_light = False
         onnx_light_source = False
+        cuda_native = False
         build_temp = "build/temp"
         build_lib = "build/lib"
         parallel = None
@@ -273,6 +282,8 @@ except ModuleNotFoundError:
                 onnx_light = True
             elif arg == "--onnx-light-source":
                 onnx_light_source = True
+            elif arg == "--cuda-native":
+                cuda_native = True
             elif arg.startswith("--build-temp="):
                 build_temp = arg.split("=", 1)[1]
             elif arg.startswith("--build-lib="):
@@ -312,8 +323,7 @@ except ModuleNotFoundError:
 
         print("running build_ext")
         install_prefix = root if inplace else Path(build_lib).resolve()
-        cmake_args = _cmake_args_from_env()
-        cmake_args = _set_cmake_default_define(cmake_args, "CMAKE_BUILD_TYPE", "Release")
+        cmake_args = _build_ext_cmake_args(cuda_native)
         if cpp_tests:
             cmake_args = _set_cmake_define(cmake_args, "ONNX_LIGHT_CUDA_BUILD_TESTS", "ON")
         if onnx_light:
@@ -372,6 +382,7 @@ class BuildExt(Command):
         ("build-temp=", "t", "temporary build directory"),
         ("build-lib=", "b", "build directory for platform-specific files"),
         ("cpp-tests", None, "build and run the C++ unit tests"),
+        ("cuda-native", None, "build only for the CUDA GPUs detected on this machine"),
         (
             "onnx-light",
             None,
@@ -393,6 +404,7 @@ class BuildExt(Command):
     boolean_options = [
         "inplace",
         "cpp-tests",
+        "cuda-native",
         "onnx-light",
         "onnx-light-source",
     ]
@@ -403,6 +415,7 @@ class BuildExt(Command):
         self.build_temp = None
         self.build_lib = None
         self.cpp_tests = False
+        self.cuda_native = False
         self.onnx_light = False
         self.onnx_light_source = False
         self.parallel = _default_parallel_jobs()
@@ -427,8 +440,7 @@ class BuildExt(Command):
         build_temp.mkdir(parents=True, exist_ok=True)
 
         install_prefix = root if self.inplace else Path(self.build_lib).resolve()
-        cmake_args = _cmake_args_from_env()
-        cmake_args = _set_cmake_default_define(cmake_args, "CMAKE_BUILD_TYPE", "Release")
+        cmake_args = _build_ext_cmake_args(self.cuda_native)
         if self.cpp_tests:
             cmake_args = _set_cmake_define(cmake_args, "ONNX_LIGHT_CUDA_BUILD_TESTS", "ON")
         if self.onnx_light:

@@ -9,9 +9,12 @@ if(NOT _is_multi_config AND NOT CMAKE_BUILD_TYPE)
       "Debug" "Release" "RelWithDebInfo" "MinSizeRel")
 endif()
 
-# Compiling every major architecture keeps the binaries portable. Override with
-# -DCMAKE_CUDA_ARCHITECTURES=native for local development.
-if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+# Compiling every major architecture keeps the binaries portable by default.
+option(ONNX_LIGHT_CUDA_NATIVE_ARCHITECTURES
+       "Build only for CUDA architectures detected on this machine." OFF)
+if(ONNX_LIGHT_CUDA_NATIVE_ARCHITECTURES)
+  set(CMAKE_CUDA_ARCHITECTURES native)
+elseif(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
   set(CMAKE_CUDA_ARCHITECTURES all-major)
 endif()
 
