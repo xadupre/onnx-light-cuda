@@ -4,8 +4,7 @@
 
 #include "kernel_common.cuh"
 #include "ml_cuda_compute/math/decoder_math.h"
-#include <cub/block/block_reduce.cuh>
-#include <math_constants.h>
+#include <cmath>
 
 namespace ml_cuda_compute {
 using namespace kernel_detail;
@@ -32,31 +31,37 @@ template <typename T> __global__ void UnaryKernel(const T *x, T *y, int64_t coun
   }
 }
 
-using BlockReduce = cub::BlockReduce<float, kThreads>;
-struct Maximum {
-  __device__ float operator()(float a, float b) const { return fmaxf(a, b); }
-};
+template <bool Max> __device__ void ReduceBlock(float *partial, float value) {
+  const int lane = threadIdx.x;
+  partial[lane] = value;
+  __syncthreads();
+  for (int stride = kThreads / 2; stride; stride /= 2) {
+    if (lane < stride) {
+      if constexpr (Max)
+        partial[lane] = fmaxf(partial[lane], partial[lane + stride]);
+      else
+        partial[lane] += partial[lane + stride];
+    }
+    __syncthreads();
+  }
+}
 
 template <typename T>
 __global__ void SoftmaxKernel(const T *x, T *y, int64_t rows, int64_t width, int64_t inner) {
-  __shared__ BlockReduce::TempStorage storage;
-  __shared__ float maximum, denominator;
+  __shared__ float partial[kThreads];
   for (int64_t row = blockIdx.x; row < rows; row += gridDim.x) {
     const int64_t base = row / inner * width * inner + row % inner;
-    float m = -CUDART_INF_F;
+    float m = -INFINITY;
     for (int64_t d = threadIdx.x; d < width; d += blockDim.x)
       m = fmaxf(m, Read(x, base + d * inner));
-    m = BlockReduce(storage).Reduce(m, Maximum{});
-    if (threadIdx.x == 0)
-      maximum = m;
+    ReduceBlock<true>(partial, m);
+    const float maximum = partial[0];
     __syncthreads();
     float sum = 0.f;
     for (int64_t d = threadIdx.x; d < width; d += blockDim.x)
       sum += expf(Read(x, base + d * inner) - maximum);
-    sum = BlockReduce(storage).Sum(sum);
-    if (threadIdx.x == 0)
-      denominator = sum;
-    __syncthreads();
+    ReduceBlock<false>(partial, sum);
+    const float denominator = partial[0];
     for (int64_t d = threadIdx.x; d < width; d += blockDim.x) {
       const int64_t i = base + d * inner;
       y[i] = Write<T>(expf(Read(x, i) - maximum) / denominator);
@@ -68,15 +73,15 @@ __global__ void SoftmaxKernel(const T *x, T *y, int64_t rows, int64_t width, int
 template <typename T>
 __global__ void MeanKernel(const T *x, T *y, int64_t rows, int64_t width, BroadcastLayout kept,
                            BroadcastLayout reduced) {
-  __shared__ BlockReduce::TempStorage storage;
+  __shared__ float partial[kThreads];
   for (int64_t row = blockIdx.x; row < rows; row += gridDim.x) {
     const int64_t base = Offset(row, kept);
     float sum = 0.f;
     for (int64_t d = threadIdx.x; d < width; d += blockDim.x)
       sum += Read(x, base + Offset(d, reduced));
-    sum = BlockReduce(storage).Sum(sum);
+    ReduceBlock<false>(partial, sum);
     if (threadIdx.x == 0)
-      y[row] = Write<T>(width ? sum / static_cast<float>(width) : CUDART_NAN_F);
+      y[row] = Write<T>(width ? partial[0] / static_cast<float>(width) : NAN);
     __syncthreads();
   }
 }
