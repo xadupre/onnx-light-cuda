@@ -11,12 +11,10 @@ import tomllib
 import unittest
 from pathlib import Path
 
-from onnx_light.ext_test_case import ExtTestCase
-
 from tools_ol_cuda import onnx_light_release as release
 
 
-class TestOnnxLightRelease(ExtTestCase):
+class TestOnnxLightRelease(unittest.TestCase):
     def test_pinned_version_matches_pyproject(self):
         pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
         dependencies = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"][
@@ -35,6 +33,14 @@ class TestOnnxLightRelease(ExtTestCase):
             release.wheel_url("Linux", "x86_64", (3, 13), "1.2.3"),
             "https://github.com/xadupre/onnx-light/releases/download/1.2.3/"
             "onnx_light-1.2.3-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+        )
+
+    def test_default_wheel_uses_pinned_version(self):
+        version = release.ONNX_LIGHT_VERSION
+        self.assertEqual(
+            release.wheel_url("Windows", "amd64", (3, 12)),
+            f"https://github.com/xadupre/onnx-light/releases/download/{version}/"
+            f"onnx_light-{version}-cp312-cp312-win_amd64.whl",
         )
 
     def test_unsupported_platform(self):

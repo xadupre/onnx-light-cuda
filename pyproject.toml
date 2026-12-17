@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "onnx-light-cuda"
-version = "0.1.0"
+version = "0.2.15"
 description = "CUDA kernels (Abs) for onnx-light"
 readme = "README.md"
 license = "Apache-2.0"
@@ -12,7 +12,7 @@ license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "numpy>=2.1",
-    "onnx-light==0.2.14",
+    "onnx-light==0.2.15",
 ]
 
 [project.optional-dependencies]
