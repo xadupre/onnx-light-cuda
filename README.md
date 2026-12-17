@@ -24,7 +24,7 @@ Binary elementwise CUDA kernels cover arithmetic (`Add`, `Sub`, `Mul`, `Div`,
 `PRelu`, `SwiGLU` and `GeGLU`. Supported input types depend on the operator;
 string tensors are not supported on the GPU.
 
-Current development version: **0.1.0**. See the [changelog](CHANGELOGS.md).
+Current development version: **0.2.15**. See the [changelog](CHANGELOGS.md).
 
 ## Build from source
 
@@ -32,7 +32,7 @@ Prerequisites:
 
 - CUDA toolkit ≥ 12 (`nvcc`) and an NVIDIA driver to run the kernels
 - C++20 compiler, CMake ≥ 3.24, Python ≥ 3.12
-- onnx-light 0.2.14 built from a sibling checkout (`../onnx-light`) or selected by `PYTHONPATH`
+- onnx-light 0.2.15 built from a sibling checkout (`../onnx-light`) or selected by `PYTHONPATH`
 
 ```bash
 python setup.py build_ext --inplace --cpp-tests --onnx-light-source
