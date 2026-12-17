@@ -4,17 +4,23 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [0.2.15] – Unreleased
 
-### Changed
-
-- Require onnx-light 0.2.15.
-
 ### Added
 
+- CUDA prefill and cached decoding for Llama models exported to ONNX with the
+  `block` strategy, including batched `MatMul`, device-side KV cache `Concat`,
+  and the operators needed for normalization, rotary embeddings and causal masks.
+- Broadcasting CUDA binary elementwise operators and fused SwiGLU graph
+  optimization that preserves intermediate rounding.
+- Benchmark options `--optimize-cuda` to enable CUDA graph optimizations and
+  `--last-token-logits` to project only the final token during greedy generation
+  with a compatible CUDA LM head.
+- `--cuda-native` to build for the architectures of locally visible GPUs.
+- CPU execution of CUDA compute tests and documentation examples via `cuda4cpu`.
 - CUDA Qwen3 operators in FLOAT16, FLOAT32 and BFLOAT16: `Attention` with GQA
   and KV caches, `RotaryEmbedding`, `RMSNormalization`,
   `com.microsoft::SkipSimplifiedLayerNormalization`, `MatMul`, `Sigmoid`, `Mul`,
   `Gather`, `Transpose`, `Expand` and `Cast`, plus host INT64 shape `Concat`.
-  Compute and ONNX wrappers are split by operator; cuBLAS is statically linked.
+  Compute and ONNX wrappers are split by operator.
 - `tools_ol_cuda.run_qwen` for CUDA prefill and cached decoding, and numerical tests of
   all three floating types. Optional host control tensors in `make_runtime_context`.
 - `tools_ol_cuda.benchmark_model` and `tools_ol_cuda.benchmark_model_generate` benchmark
@@ -28,7 +34,7 @@ All notable changes to this project are documented in this file. The format is b
   Python package.
 - CUDA `Abs` kernel for FLOAT, DOUBLE, FLOAT16, BFLOAT16, INT8, INT16, INT32 and INT64,
   registered globally for every visible GPU or on one GPU `RuntimeContext`.
-- `CudaArena`, a `cudaMalloc`-backed `DeviceArena` in C++ and Python, and the
+- `CudaArena`, a CUDA-backed `DeviceArena` in C++ and Python, and the
   `make_runtime_context`, `to_device` and `to_host` helpers.
 - Host/device element op `ml_cuda_compute::AbsValue` and C++/Python tests runnable
   without a GPU; GPU tests skip when no device is visible.
@@ -37,3 +43,25 @@ All notable changes to this project are documented in this file. The format is b
   release wheels (cibuildwheel) and standalone C++ archives; dependabot.
 - Examples with PyTorch CUDA tensors and onnx-light device tensors as model inputs
   and outputs, without host copies.
+
+### Changed
+
+- Require onnx-light 0.2.15.
+- Use CUDA memory pools by default in `CudaArena` where supported, falling back
+  to `cudaMalloc` otherwise.
+- Speed up FP16 attention with tiled Tensor Core prefill and split-K decoding
+  for long KV caches. Reuse shared K/V tiles across paired GQA heads and reduce
+  shared-memory bank conflicts during prefill.
+- Speed up FP16 decode KV cache copies and attention masks, and floating-point
+  row-bias `Add`.
+- Split CUDA binary elementwise compilation by type. The CUDA runtime is linked
+  statically; cuBLAS is linked statically on Linux and requires DLLs on Windows.
+
+### Fixed
+
+- Correct low-precision RMS normalization rounding and align FP16 rotary
+  embedding rounding with ONNX Runtime CUDA.
+- Avoid excessive GPU memory use during long prefill by releasing intermediates,
+  limiting arena retention in the benchmark runner, and avoiding a full
+  attention score matrix.
+- Validate CUDA device memory before kernel launches and host/device transfers.
