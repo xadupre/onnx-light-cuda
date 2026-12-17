@@ -27,7 +27,7 @@ namespace sym_ns = ONNX_LIGHT_NAMESPACE::core::symbolic;
 TEST(OnnxLightCudaRegisterKernels, InventoryListsAbs) {
   const std::vector<onnx_light_cuda::KernelRegistration> records =
       onnx_light_cuda::CollectRegisteredKernels();
-  ASSERT_EQ(records.size(), 35u);
+  ASSERT_EQ(records.size(), 46u);
   const onnx_light_cuda::KernelRegistration &abs = records[0];
   EXPECT_EQ(abs.domain, "ai.onnx");
   EXPECT_EQ(abs.op_type, "Abs");
@@ -49,14 +49,14 @@ TEST(OnnxLightCudaRegisterKernels, InventoryListsCudaSwiGLU) {
 
 TEST(OnnxLightCudaRegisterKernels, InventoryFollowsRequestedDevice) {
   const auto records = onnx_light_cuda::CollectRegisteredKernels(sym_ns::MakeGPUDevice(3));
-  ASSERT_EQ(records.size(), 35u);
+  ASSERT_EQ(records.size(), 46u);
   for (const auto &record : records)
     EXPECT_EQ(record.device, sym_ns::MakeGPUDevice(3));
 }
 
 TEST(OnnxLightCudaRegisterKernels, RegisteredKernelNames) {
   const auto &names = onnx_light_cuda::RegisteredKernelNames();
-  ASSERT_EQ(names.size(), 35u);
+  ASSERT_EQ(names.size(), 46u);
   EXPECT_EQ(names[0], (std::pair<std::string, std::string>{"Abs", "onnx_light_cuda::Abs"}));
 }
 

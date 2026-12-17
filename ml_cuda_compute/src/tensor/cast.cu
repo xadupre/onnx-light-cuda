@@ -52,4 +52,11 @@ void CastFloat(const void *x, void *y, ScalarType type, ScalarType to, int64_t c
   detail::Check(cudaGetLastError(), "Cast floating point");
 }
 
+void CastInt64ToFloat(const int64_t *x, void *y, ScalarType to, int64_t count) {
+  if (!count)
+    return;
+  CastTo<int64_t>(x, y, to, count);
+  detail::Check(cudaGetLastError(), "Cast INT64 to floating point");
+}
+
 } // namespace ml_cuda_compute

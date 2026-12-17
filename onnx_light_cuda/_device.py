@@ -93,10 +93,14 @@ def to_device(context: Any, array: Any, name: str = "") -> Any:
     :param name: tensor name
     :return: onnx-light ``Tensor`` resident on the context's GPU
     """
-    array = np.ascontiguousarray(array)
+    array = np.asarray(array)
     data_type = np_dtype_to_tensor_dtype(array.dtype)
     return _extension().to_device(
-        context, array.reshape(-1).view(np.uint8), data_type, list(array.shape), name
+        context,
+        np.ascontiguousarray(array).reshape(-1).view(np.uint8),
+        data_type,
+        list(array.shape),
+        name,
     )
 
 

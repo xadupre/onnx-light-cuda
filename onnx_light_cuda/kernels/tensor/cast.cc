@@ -18,6 +18,9 @@ void TransformerKernel::RunCast(rt::RuntimeContext &ctx) {
     Require(x.data_type == DataType::INT64, "Cast to BOOL requires INT64 input.");
     ml_cuda_compute::CastInt64ToBool(static_cast<const int64_t *>(x.device_data()),
                                      static_cast<bool *>(y.device_data()), x.element_count());
+  } else if (x.data_type == DataType::INT64) {
+    ml_cuda_compute::CastInt64ToFloat(static_cast<const int64_t *>(x.device_data()),
+                                      y.device_data(), Type(y), x.element_count());
   } else {
     ml_cuda_compute::CastFloat(x.device_data(), y.device_data(), Type(x), Type(y),
                                x.element_count());

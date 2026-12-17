@@ -11,6 +11,23 @@ namespace ml_cuda_compute {
 using namespace kernel_detail;
 namespace {
 template <typename T>
+__global__ void HalfRotaryKernel(const T *x, const T *cos, const T *sin, T *y, int64_t n,
+                                 int64_t width, BroadcastLayout lx, BroadcastLayout lc,
+                                 BroadcastLayout ls) {
+  const int64_t half = width / 2;
+  for (int64_t i = int64_t(blockIdx.x) * blockDim.x + threadIdx.x; i < n;
+       i += int64_t(blockDim.x) * gridDim.x) {
+    const int64_t index = Offset(i, lx);
+    const bool left = i % width < half;
+    const float rotated = left ? -Read(x, index + half) : Read(x, index - half);
+    // Keep the rounding of the local function's two Mul outputs before Add.
+    const T a = Write<T>(__fmul_rn(Read(x, index), Read(cos, Offset(i, lc))));
+    const T b = Write<T>(__fmul_rn(rotated, Read(sin, Offset(i, ls))));
+    y[i] = Write<T>(static_cast<float>(a) + static_cast<float>(b));
+  }
+}
+
+template <typename T>
 __global__ void RotaryKernel(const T *x, const T *cos, const T *sin, T *y, int64_t n,
                              int64_t sequence, int64_t heads, int64_t width, int64_t rotary,
                              bool interleaved, bool heads_first) {
@@ -40,6 +57,17 @@ __global__ void RotaryKernel(const T *x, const T *cos, const T *sin, T *y, int64
 }
 
 } // namespace
+
+void HalfRotaryEmbedding(const void *x, const void *cos, const void *sin, void *y, ScalarType type,
+                         int64_t count, int64_t width, BroadcastLayout lx, BroadcastLayout lc,
+                         BroadcastLayout ls) {
+  if (!count)
+    return;
+  DISPATCH((HalfRotaryKernel<<<Blocks(count), kThreads>>>(
+      static_cast<const T *>(x), static_cast<const T *>(cos), static_cast<const T *>(sin),
+      static_cast<T *>(y), count, width, lx, lc, ls)));
+  detail::Check(cudaGetLastError(), "HalfRotaryEmbedding");
+}
 
 void RotaryEmbedding(const void *x, const void *cos, const void *sin, void *y, ScalarType type,
                      int64_t batch, int64_t sequence, int64_t heads, int64_t width, int64_t rotary,

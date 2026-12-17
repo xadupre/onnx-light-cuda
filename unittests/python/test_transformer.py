@@ -46,6 +46,7 @@ class TestTransformer(unittest.TestCase):
             opset_imports=[
                 helper.make_opsetid("", opset),
                 helper.make_opsetid("com.microsoft", 1),
+                helper.make_opsetid("intermediate", 1),
                 helper.make_opsetid("onnx_light_cuda", 1),
             ],
         )
@@ -102,6 +103,161 @@ class TestTransformer(unittest.TestCase):
                     "MatMulTransposedB", {"a": a, "b": b}, domain="onnx_light_cuda"
                 )
                 self.close(y, a.astype(np.float32) @ b.astype(np.float32).T, dtype)
+
+    def test_attention_matmul_batches_and_broadcasting(self):
+        rng = np.random.default_rng(42)
+        a = rng.normal(size=(2, 3, 5, 7)).astype(np.float32)
+        b = rng.normal(size=(2, 3, 7, 4)).astype(np.float32)
+        for right in (b, b[:, :1], b[0, 0]):
+            with self.subTest(shape=right.shape):
+                (y,) = self.run_op("MatMul", {"a": a, "b": right})
+                self.close(y, a @ right, np.float32)
+
+    def test_decoder_math(self):
+        rng = np.random.default_rng(42)
+        for dtype in DTYPES:
+            x = rng.normal(size=(2, 3, 257)).astype(dtype)
+            xf = x.astype(np.float32)
+            for op, reference in (
+                ("Sqrt", np.sqrt),
+                ("Cos", np.cos),
+                ("Sin", np.sin),
+                ("Neg", np.negative),
+            ):
+                with self.subTest(op=op, dtype=dtype):
+                    source = np.abs(x) if op == "Sqrt" else x
+                    (y,) = self.run_op(op, {"x": source})
+                    self.close(y, reference(source.astype(np.float32)), dtype)
+            for axes, keepdims in (([-1], True), ([0, -1], False)):
+                a = np.array(axes, dtype=np.int64)
+                (y,) = self.run_op("ReduceMean", {"x": x, "axes": a}, keepdims=int(keepdims))
+                self.close(y, xf.mean(axis=tuple(axes), keepdims=keepdims), dtype)
+            for axis in (-1, 1):
+                logits = (x + 80).astype(dtype)
+                values = logits.astype(np.float32)
+                expected = np.exp(values - values.max(axis=axis, keepdims=True))
+                expected /= expected.sum(axis=axis, keepdims=True)
+                (y,) = self.run_op("Softmax", {"x": logits}, axis=axis)
+                self.close(y, expected, dtype)
+
+        x = np.empty((2, 0, 3), dtype=np.float32)
+        (y,) = self.run_op("ReduceMean", {"x": x, "axes": np.array([1], dtype=np.int64)})
+        np.testing.assert_array_equal(y, np.full((2, 1, 3), np.nan))
+
+    def test_decoder_range_where_and_tile(self):
+        for start, limit, delta, expected in (
+            (9, -1, -3, [9, 6, 3, 0]),
+            (9, -1, 1, []),
+            (-(2**63), 2**63 - 1, 2**63 - 1, [-(2**63), -1, 2**63 - 2]),
+        ):
+            feeds = {
+                name: np.array(value, dtype=np.int64)
+                for name, value in zip(
+                    ("start", "limit", "delta"), (start, limit, delta), strict=True
+                )
+            }
+            (y,) = self.run_op("Range", feeds, host=("limit",))
+            np.testing.assert_array_equal(y, np.array(expected, dtype=np.int64))
+        with self.assertRaisesRegex(ValueError, "Range delta must not be zero"):
+            self.run_op(
+                "Range",
+                {name: np.array(0, dtype=np.int64) for name in ("start", "limit", "delta")},
+            )
+
+        mask = np.array([[True], [False]])
+        x = np.array([2**54 + 1, -3, 42], dtype=np.int64)
+        z = np.array(-1, dtype=np.int64)
+        (y,) = self.run_op("Where", {"mask": mask, "x": x, "z": z})
+        np.testing.assert_array_equal(y, np.where(mask, x, z))
+
+        x = np.arange(6, dtype=np.float32).reshape(2, 1, 3)
+        for repeats in ((1, 3, 2), (1, 0, 2)):
+            (y,) = self.run_op(
+                "Tile", {"x": x, "repeats": np.array(repeats, dtype=np.int64)}, host=("repeats",)
+            )
+            np.testing.assert_array_equal(y, np.tile(x, repeats))
+
+    def test_decoder_slice_and_half_rotary(self):
+        x = np.arange(24, dtype=np.float32).reshape(2, 3, 4)
+        (y,) = self.run_op(
+            "Slice",
+            {
+                "x": x,
+                "starts": np.array([-1, 1], dtype=np.int32),
+                "ends": np.array([np.iinfo(np.int32).min, 4], dtype=np.int32),
+                "axes": np.array([1, -1], dtype=np.int32),
+                "steps": np.array([-1, 2], dtype=np.int32),
+            },
+            host=("axes", "steps"),
+        )
+        np.testing.assert_array_equal(y, x[:, ::-1, 1:4:2])
+
+        rng = np.random.default_rng(42)
+        for dtype in DTYPES:
+            x = rng.normal(size=(2, 3, 5, 8)).astype(dtype)
+            cos = rng.normal(size=(2, 1, 5, 8)).astype(dtype)
+            sin = rng.normal(size=(1, 1, 5, 8)).astype(dtype)
+            left, right = np.split(x, 2, axis=-1)
+            rotated = np.concatenate((-right, left), axis=-1)
+            (y,) = self.run_op(
+                "HalfRotaryEmbedding", {"x": x, "cos": cos, "sin": sin}, domain="intermediate"
+            )
+            expected = (x * cos).astype(dtype) + (rotated * sin).astype(dtype)
+            np.testing.assert_array_equal(y, expected)
+
+    def test_prefill_and_decode_with_dynamic_causal_mask(self):
+        def node(op, inputs, output, **attrs):
+            return helper.make_node(op, inputs.split(), [output], **attrs)
+
+        nodes = [
+            node("Concat", "past current", "present", axis=2),
+            node("Shape", "past", "past_shape"),
+            node("Shape", "present", "present_shape"),
+            node("Gather", "past_shape axis", "past_len"),
+            node("Gather", "present_shape axis", "total_len"),
+            node("Range", "past_len total_len one", "query"),
+            node("Range", "zero total_len one", "key"),
+            node("Unsqueeze", "query axes", "query_column"),
+            node("LessOrEqual", "key query_column", "visible"),
+            node("Where", "visible unmasked masked", "mask"),
+            node("Softmax", "mask", "weights", axis=-1),
+            node("MatMul", "weights present", "y"),
+        ]
+        controls = {"axis": 2, "one": 1, "zero": 0, "axes": [1]}
+        graph = helper.make_graph(
+            nodes,
+            "dynamic_causal_mask",
+            [
+                helper.make_empty_tensor_value_info(name)
+                for name in ("past", "current", "unmasked", "masked")
+            ],
+            [helper.make_empty_tensor_value_info(name) for name in ("present", "y")],
+            initializer=[
+                numpy_helper.from_array(np.array(value, dtype=np.int64), name)
+                for name, value in controls.items()
+            ],
+        )
+        model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 24)])
+        session = runtime.RuntimeSession(model)
+        context = olc.make_runtime_context(opset=24, allow_host_tensors=True)
+        olc.set_kernel_usage_recording(context, True)
+        for name, value in (("unmasked", 0), ("masked", -np.inf)):
+            context.put(name, olc.to_device(context, np.array(value, dtype=np.float32)), "input")
+        for offset, length in ((0, 3), (3, 1)):
+            values = np.arange(2 * (offset + length), dtype=np.float32).reshape(1, 1, -1, 2)
+            past, current = np.split(values, [offset], axis=2)
+            for name, array in (("past", past), ("current", current)):
+                context.put(name, olc.to_device(context, array), "input")
+            session.run(context)
+            present, y = (context.get(name) for name in ("present", "y"))
+            self.assertEqual(present.device, "GPU0")
+            self.assertEqual(y.device, "GPU0")
+            np.testing.assert_array_equal(olc.to_host(present), values)
+            counts = np.arange(1, offset + length + 1)[None, None, :, None]
+            expected = np.cumsum(values, axis=2) / counts
+            np.testing.assert_allclose(olc.to_host(y), expected[:, :, offset:])
+        for op in ("Concat", "Gather", "Range", "Where", "Softmax", "MatMul"):
+            self.assertIn(f"onnx_light_cuda::{op}", olc.used_kernel_names(context))
 
     @unittest.skipIf(olc.device_count() < 2, "Two CUDA devices required.")
     def test_matmul_switches_devices_on_same_thread(self):
@@ -323,7 +479,7 @@ class TestTransformer(unittest.TestCase):
         np.testing.assert_array_equal(y, np.broadcast_to(mask, (2, 4, 3)))
 
     def test_float_casts(self):
-        for source in DTYPES:
+        for source in (*DTYPES, np.int64):
             for target in DTYPES:
                 with self.subTest(source=source, target=target):
                     x = np.linspace(-2, 3, 35).astype(source)
@@ -338,9 +494,12 @@ class TestTransformer(unittest.TestCase):
                 x = np.arange(8).reshape(2, 1, 4).astype(dtype)
                 nodes = [
                     helper.make_node("Shape", ["x"], ["batch"], start=0, end=1),
-                    helper.make_node("Concat", ["batch", "tail"], ["shape"], axis=0),
+                    helper.make_node("Slice", ["tail", "start", "end"], ["dims"]),
+                    helper.make_node("Concat", ["batch", "dims"], ["shape"], axis=0),
                     helper.make_node("Expand", ["x", "shape"], ["expanded"]),
-                    helper.make_node("Reshape", ["expanded", "flat"], ["y"]),
+                    helper.make_node("Reshape", ["expanded", "flat"], ["matrix"]),
+                    helper.make_node("Unsqueeze", ["matrix", "start"], ["unsqueezed"]),
+                    helper.make_node("Squeeze", ["unsqueezed", "start"], ["y"]),
                 ]
                 graph = helper.make_graph(
                     nodes,
@@ -352,8 +511,10 @@ class TestTransformer(unittest.TestCase):
                     ],
                     [helper.make_empty_tensor_value_info("y")],
                     initializer=[
-                        numpy_helper.from_array(np.array([3, 4], dtype=np.int64), "tail"),
+                        numpy_helper.from_array(np.array([3, 4, 5], dtype=np.int64), "tail"),
                         numpy_helper.from_array(np.array([0, -1], dtype=np.int64), "flat"),
+                        numpy_helper.from_array(np.array([0], dtype=np.int64), "start"),
+                        numpy_helper.from_array(np.array([2], dtype=np.int64), "end"),
                     ],
                 )
                 model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 24)])
