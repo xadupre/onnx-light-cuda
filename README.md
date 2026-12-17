@@ -187,17 +187,22 @@ GPU memory use far beyond the live tensor sizes during long prefills.
 
 ### Transformer operator coverage
 
-`Shape`, `Reshape` and `Unsqueeze` reuse onnx-light's device-independent kernels.
-The host-only `Concat` implementation joins INT64 shape vectors. `Expand` and
-`Transpose` move actual tensor data on CUDA. `Cast` supports conversions between
-the three floating types and INT64-to-BOOL masks.
+`Shape`, `Reshape`, `Squeeze` and `Unsqueeze` reuse onnx-light's device-independent
+kernels. `Concat`, `Gather` and `Slice` can process host INT64 shape vectors or
+device data. `Range` reads INT64 scalar bounds and generates its output on the GPU.
+`Cast` supports conversions between the three floating types, INT64-to-float
+positions and INT64-to-BOOL masks.
 
-The initial transformer implementations cover the model's operator variants:
-`MatMul` takes a rank-2 right operand; `RotaryEmbedding` takes pre-gathered
-sin/cos caches; `Attention` supports rank-3/rank-4 Q/K/V, GQA, causal and
-boolean/additive masks, optional past caches and present-cache outputs.
-Softmax uses FLOAT32 and `softcap=0`. At up to 8192 keys, prefill and decode use
-fused attention without allocating a full score matrix.
+The unfused decoder path supports batched `MatMul`, `Softmax`, `ReduceMean`,
+`Sqrt`, `Cos`, `Sin`, `Neg`, `Where`, `Tile`, and the optimizer's
+`intermediate:HalfRotaryEmbedding` function. `Softmax` and `ReduceMean` accumulate
+in FLOAT32 for FLOAT32, FLOAT16 and BFLOAT16 inputs.
+
+`RotaryEmbedding` takes pre-gathered sin/cos caches. `Attention` supports
+rank-3/rank-4 Q/K/V, GQA, causal and boolean/additive masks, optional past caches
+and present-cache outputs. Its softmax uses FLOAT32 and requires `softcap=0`.
+At up to 8192 keys, prefill and decode use fused attention without allocating a
+full score matrix.
 
 ## C++
 

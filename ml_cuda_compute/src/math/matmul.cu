@@ -60,12 +60,13 @@ cublasHandle_t GetBlasHandle() {
 } // namespace
 
 void MatMul(const void *a, const void *b, void *y, ScalarType type, int m, int n, int k,
-            bool transpose_b) {
-  if (!m || !n)
+            bool transpose_b, int batches) {
+  if (!m || !n || !batches)
     return;
   if (!k) {
-    detail::Check(cudaMemset(y, 0, std::size_t(m) * n * (type == ScalarType::Float32 ? 4 : 2)),
-                  "MatMul zero");
+    detail::Check(
+        cudaMemset(y, 0, std::size_t(m) * n * batches * (type == ScalarType::Float32 ? 4 : 2)),
+        "MatMul zero");
     return;
   }
   cublasHandle_t handle = GetBlasHandle();
@@ -73,9 +74,17 @@ void MatMul(const void *a, const void *b, void *y, ScalarType type, int m, int n
   cudaDataType_t dtype = type == ScalarType::Float16
                              ? CUDA_R_16F
                              : (type == ScalarType::BFloat16 ? CUDA_R_16BF : CUDA_R_32F);
-  CheckBlas(cublasGemmEx(handle, transpose_b ? CUBLAS_OP_T : CUBLAS_OP_N, CUBLAS_OP_N, n, m, k,
-                         &alpha, b, dtype, transpose_b ? k : n, a, dtype, k, &beta, y, dtype, n,
-                         CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT));
+  const auto op_b = transpose_b ? CUBLAS_OP_T : CUBLAS_OP_N;
+  const int ldb = transpose_b ? k : n;
+  if (batches == 1) {
+    CheckBlas(cublasGemmEx(handle, op_b, CUBLAS_OP_N, n, m, k, &alpha, b, dtype, ldb, a, dtype, k,
+                           &beta, y, dtype, n, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT));
+  } else {
+    CheckBlas(cublasGemmStridedBatchedEx(handle, op_b, CUBLAS_OP_N, n, m, k, &alpha, b, dtype, ldb,
+                                         int64_t(k) * n, a, dtype, k, int64_t(m) * k, &beta, y,
+                                         dtype, n, int64_t(m) * n, batches, CUBLAS_COMPUTE_32F,
+                                         CUBLAS_GEMM_DEFAULT));
+  }
 }
 
 } // namespace ml_cuda_compute

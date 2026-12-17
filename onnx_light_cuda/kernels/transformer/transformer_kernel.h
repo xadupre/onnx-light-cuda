@@ -80,6 +80,35 @@ inline void RequireCudaMemory(const Tensor &tensor) {
     ml_cuda_compute::RequireDevicePointer(sym::GPUIndex(tensor.device()), tensor.device_data());
 }
 
+inline void ReadControl(const Tensor &x, rt::RuntimeContext &ctx, void *target, size_t bytes) {
+  Require(x.size_bytes() == bytes, "invalid control tensor buffer size.");
+  if (!bytes)
+    return;
+  if (x.is_device_resident()) {
+    Require(x.device() == ctx.device(), "control tensor must reside on the context's GPU.");
+    ml_cuda_compute::Copy(sym::GPUIndex(ctx.device()), target, x.device_data(), bytes,
+                          ml_cuda_compute::CopyKind::kDeviceToHost);
+  } else {
+    std::memcpy(target, x.bytes(), bytes);
+  }
+}
+
+inline std::vector<int64_t> Indices(const Tensor &x, rt::RuntimeContext &ctx, size_t max_count,
+                                    const char *description, bool allow_int32 = false) {
+  Require(x.shape.size() == 1 && Count(x.shape) <= static_cast<int64_t>(max_count) &&
+              (x.data_type == DataType::INT64 || (allow_int32 && x.data_type == DataType::INT32)),
+          description);
+  std::vector<int64_t> values(x.element_count());
+  if (x.data_type == DataType::INT64) {
+    ReadControl(x, ctx, values.data(), values.size() * sizeof(int64_t));
+  } else {
+    std::vector<int32_t> input(values.size());
+    ReadControl(x, ctx, input.data(), input.size() * sizeof(int32_t));
+    std::copy(input.begin(), input.end(), values.begin());
+  }
+  return values;
+}
+
 inline const Tensor &DeviceInput(const NodeProto &node, const rt::RuntimeContext &ctx, int index) {
   const Tensor &x = rt::GetInput(node, index, ctx);
   Require(x.is_device_resident() && x.device() == ctx.device(),
@@ -133,7 +162,7 @@ public:
     ctx.RecordKernelUsage("onnx_light_cuda::" + op);
     ml_cuda_compute::SetDevice(sym::GPUIndex(ctx.device()));
     if (op == "Concat")
-      RunShapeConcat(ctx);
+      RunConcat(ctx);
     else if (op == "Gather")
       RunGather(ctx);
     else if (op == "Cast")
@@ -150,8 +179,22 @@ public:
       RunRMS(ctx);
     else if (op == "RotaryEmbedding")
       RunRotary(ctx);
+    else if (op == "HalfRotaryEmbedding")
+      RunHalfRotary(ctx);
     else if (op == "Attention")
       RunAttention(ctx);
+    else if (op == "Softmax" || op == "ReduceMean")
+      RunReduction(ctx);
+    else if (op == "Sqrt" || op == "Cos" || op == "Sin" || op == "Neg")
+      RunUnary(ctx);
+    else if (op == "Range")
+      RunRange(ctx);
+    else if (op == "Where")
+      RunWhere(ctx);
+    else if (op == "Tile")
+      RunTile(ctx);
+    else if (op == "Slice")
+      RunSlice(ctx);
     else
       throw std::logic_error("Unknown CUDA transformer kernel: " + op);
   }
@@ -178,7 +221,7 @@ private:
     rt::RequireOutputCount(*node_, 1);
   }
 
-  void RunShapeConcat(rt::RuntimeContext &ctx);
+  void RunConcat(rt::RuntimeContext &ctx);
   void RunGather(rt::RuntimeContext &ctx);
   void RunCast(rt::RuntimeContext &ctx);
   void RunExpand(rt::RuntimeContext &ctx);
@@ -187,7 +230,14 @@ private:
   void RunSigmoid(rt::RuntimeContext &ctx);
   void RunRMS(rt::RuntimeContext &ctx);
   void RunRotary(rt::RuntimeContext &ctx);
+  void RunHalfRotary(rt::RuntimeContext &ctx);
   void RunAttention(rt::RuntimeContext &ctx);
+  void RunReduction(rt::RuntimeContext &ctx);
+  void RunUnary(rt::RuntimeContext &ctx);
+  void RunRange(rt::RuntimeContext &ctx);
+  void RunWhere(rt::RuntimeContext &ctx);
+  void RunTile(rt::RuntimeContext &ctx);
+  void RunSlice(rt::RuntimeContext &ctx);
 };
 
 } // namespace transformer

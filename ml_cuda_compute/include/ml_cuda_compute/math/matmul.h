@@ -9,6 +9,6 @@
 namespace ml_cuda_compute {
 
 void MatMul(const void *a, const void *b, void *y, ScalarType type, int m, int n, int k,
-            bool transpose_b = false);
+            bool transpose_b = false, int batches = 1);
 
 } // namespace ml_cuda_compute

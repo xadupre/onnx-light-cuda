@@ -6,6 +6,24 @@
 #include "onnx_light_cuda/kernels/transformer/transformer_kernel.h"
 
 namespace onnx_light_cuda::transformer {
+void TransformerKernel::RunHalfRotary(rt::RuntimeContext &ctx) {
+  UnaryArity(3);
+  const Tensor &x = Input(ctx, 0), &cos = Input(ctx, 1), &sin = Input(ctx, 2);
+  const auto type = Type(x);
+  SameType(x, cos);
+  SameType(x, sin);
+  Require(!x.shape.empty() && x.shape.back() % 2 == 0,
+          "HalfRotaryEmbedding requires an even last dimension.");
+  const Shape shape = Broadcast(Broadcast(x.shape, cos.shape), sin.shape);
+  Tensor y = Output(ctx, 0, x.data_type, shape);
+  if (y.element_count())
+    ml_cuda_compute::HalfRotaryEmbedding(x.device_data(), cos.device_data(), sin.device_data(),
+                                         y.device_data(), type, y.element_count(), x.shape.back(),
+                                         Layout(x.shape, shape), Layout(cos.shape, shape),
+                                         Layout(sin.shape, shape));
+  Put(ctx, 0, std::move(y));
+}
+
 void TransformerKernel::RunRotary(rt::RuntimeContext &ctx) {
   Require(node_->input_size() == 3 || (node_->input_size() == 4 && node_->input(3).empty()),
           "RotaryEmbedding currently requires pre-gathered sin/cos caches.");
