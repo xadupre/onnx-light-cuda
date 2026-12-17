@@ -17,13 +17,16 @@ Build in place
 
 .. code-block:: bash
 
-    CMAKE_ARGS="-DCMAKE_CUDA_ARCHITECTURES=native" \
-        python setup.py build_ext --inplace --cpp-tests --onnx-light-source
+    python setup.py build_ext --inplace --cpp-tests --onnx-light-source
     PYTHONPATH=$PWD:$PYTHONPATH python -m pytest unittests
 
 ``--cpp-tests`` builds and runs the C++ unit tests,
 ``--onnx-light-source`` links against the onnx-light runtime already
 importable from Python.
+
+On a machine with a CUDA GPU, add ``--cuda-native`` to build only for the
+architectures detected on that machine. Without it, the default is
+``all-major``, which also works without a GPU.
 
 With pixi
 ---------

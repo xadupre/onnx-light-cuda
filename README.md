@@ -39,8 +39,18 @@ python setup.py build_ext --inplace --cpp-tests --onnx-light-source
 PYTHONPATH=$PWD:$PYTHONPATH python -m pytest unittests
 ```
 
-`CMAKE_CUDA_ARCHITECTURES` defaults to `all-major`; set
-`CMAKE_ARGS="-DCMAKE_CUDA_ARCHITECTURES=native"` to build only for the local GPU.
+The default build targets `all-major` CUDA architectures and works without a
+GPU. Pass `--cuda-native` to build only for the architectures of the CUDA GPUs
+visible on this machine:
+
+```bash
+python setup.py build_ext --inplace --cpp-tests --onnx-light-source --cuda-native
+```
+
+This option requires a visible CUDA GPU and takes precedence over
+`CMAKE_CUDA_ARCHITECTURES`. For a direct CMake build, set
+`-DONNX_LIGHT_CUDA_NATIVE_ARCHITECTURES=ON` at configuration time.
+
 The CUDA runtime is linked statically. cuBLAS implements matrix multiplication
 and is linked statically on Linux; on Windows, the cuBLAS DLLs must be on `PATH`.
 
