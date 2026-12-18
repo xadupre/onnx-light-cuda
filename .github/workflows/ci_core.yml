@@ -15,8 +15,8 @@ concurrency:
 # requiring a GPU skip themselves when no CUDA device is visible.
 jobs:
   build_and_test:
-    name: onnx-light integration (ubuntu-24.04, CUDA 13.0)
-    runs-on: ubuntu-24.04
+    name: onnx-light integration (ubuntu-latest, CUDA 13.4)
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
       contents: read
@@ -57,7 +57,7 @@ jobs:
 
   test_cuda4cpu:
     name: CUDA numerical checks on CPU (cuda4cpu)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read

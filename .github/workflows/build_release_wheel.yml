@@ -32,7 +32,7 @@ jobs:
             runs-on: ubuntu-latest
             cuda_repo: x86_64
           - arch: aarch64
-            runs-on: ubuntu-24.04-arm
+            runs-on: ubuntu-26.04-arm
             cuda_repo: sbsa
     steps:
       - uses: actions/checkout@v7
