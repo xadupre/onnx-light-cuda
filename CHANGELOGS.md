@@ -10,6 +10,13 @@ All notable changes to this project are documented in this file. The format is b
   so cuBLAS no longer reserves device memory outside the arena.
 - FP16 `RotaryEmbedding` fast path for full 128-wide heads, and lower per-node
   host overhead with the default native CUDA arena.
+
+### Changed
+
+- With the default native CUDA arena, `Gather` and checked integer `Div`, `Mod`
+  and `Pow` no longer block the host: an out-of-bounds index or invalid integer
+  result is raised by the next `synchronize()` or `to_host()`. Buffers allocated
+  by the native arena skip the per-node CUDA pointer query.
 - CUDA prefill and cached decoding for Llama models exported to ONNX with the
   `block` strategy, including batched `MatMul`, device-side KV cache `Concat`,
   and the operators needed for normalization, rotary embeddings and causal masks.

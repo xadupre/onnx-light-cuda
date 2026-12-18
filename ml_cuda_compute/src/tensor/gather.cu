@@ -30,7 +30,6 @@ __global__ void GatherKernel(const char *x, const int64_t *indices, char *y, std
 
 void Gather(const void *x, const int64_t *indices, void *y, std::size_t bytes, int64_t outer,
             int64_t axis, int64_t inner, int64_t index_count, int32_t *error) {
-  detail::Check(cudaMemset(error, 0, sizeof(int32_t)), "Gather validation");
   int64_t n = outer * inner * index_count;
   if (!n)
     return;

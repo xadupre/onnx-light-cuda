@@ -28,7 +28,13 @@ def device_count() -> int:
 
 
 def synchronize(device_index: int = 0) -> None:
-    """Waits for all work queued on ``device_index`` and reports kernel failures."""
+    """Waits for all work queued on ``device_index`` and reports kernel failures.
+
+    Kernels running on a context created with the default native arena record
+    invalid data, such as an out-of-bounds ``Gather`` index or an integer
+    division by zero, without blocking the host. The error is raised as
+    :class:`ValueError` here or by :func:`to_host`, then cleared.
+    """
     _extension().synchronize(device_index)
 
 
@@ -116,7 +122,9 @@ def to_device(context: Any, array: Any, name: str = "") -> Any:
 def to_host(tensor: Any) -> np.ndarray:
     """Copies a GPU-resident onnx-light ``Tensor`` into a new NumPy array.
 
-    The copy waits for every kernel queued on the default stream.
+    The copy waits for every kernel queued on the default stream. It raises
+    :class:`ValueError` for invalid data recorded by kernels of any native-arena
+    context on the tensor's GPU (see :func:`synchronize`).
     """
     dtype = np.dtype(tensor_dtype_to_np_dtype(tensor.data_type))
     shape = tuple(tensor.shape)

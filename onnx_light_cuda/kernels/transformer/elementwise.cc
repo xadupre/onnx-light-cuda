@@ -152,15 +152,12 @@ public:
     if (y.element_count()) {
       const auto a_layout = Layout(a.shape, shape), b_layout = Layout(b.shape, shape);
       if (compute::BinaryNeedsErrorBuffer(op, lhs.cuda)) {
-        Tensor flag = Temporary(ctx, DataType::INT32, {});
+        const DeviceErrorFlag flag(ctx, DeviceError::kIntegerArithmetic);
         compute::BinaryElementwise(op, lhs.cuda, rhs_type, a.device_data(), b.device_data(),
                                    y.device_data(), y.element_count(), a_layout, b_layout,
-                                   static_cast<int32_t *>(flag.device_data()), alpha);
-        int32_t invalid = 0;
-        compute::Copy(device_index, &invalid, flag.device_data(), sizeof(invalid),
-                      compute::CopyKind::kDeviceToHost);
-        Require(invalid == 0,
-                node.op_type() + " encountered a zero divisor or an out-of-range integer result.");
+                                   flag.data(), alpha);
+        flag.Check(node.op_type() +
+                   " encountered a zero divisor or an out-of-range integer result.");
       } else {
         compute::BinaryElementwise(op, lhs.cuda, rhs_type, a.device_data(), b.device_data(),
                                    y.device_data(), y.element_count(), a_layout, b_layout, nullptr,

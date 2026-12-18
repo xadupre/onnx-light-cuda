@@ -338,6 +338,57 @@ class TestTransformer(unittest.TestCase):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "zero divisor"):
                 self.run_op(name, {"a": a, "b": np.zeros_like(b)})
 
+    def test_device_errors_are_deferred_with_the_native_arena(self):
+        nodes = [
+            helper.make_node("Div", ["a", "b"], ["q"]),
+            helper.make_node("Gather", ["x", "i"], ["g"]),
+        ]
+        feeds = {
+            "a": np.array([6, 7], dtype=np.int64),
+            "b": np.array([3, 0], dtype=np.int64),
+            "x": np.ones((3, 2), dtype=np.float32),
+            "i": np.array([3], dtype=np.int64),
+        }
+        model = helper.make_model(
+            helper.make_graph(nodes, "errors", [], [helper.make_empty_tensor_value_info("q")]),
+            opset_imports=[helper.make_opsetid("", 18)],
+        )
+        for arena in (None, olc.CudaArena()):
+            with self.subTest(native=arena is None):
+                context = olc.make_runtime_context(arena=arena)
+                for name, array in feeds.items():
+                    context.put(name, olc.to_device(context, array, name), "input")
+                session = runtime.RuntimeSession(model)
+                if arena is not None:
+                    with self.assertRaisesRegex(ValueError, "zero divisor"):
+                        session.run(context)
+                    continue
+                session.run(context)  # does not wait for the kernels
+                with self.assertRaisesRegex(ValueError, "Gather index out of bounds"):
+                    olc.synchronize()
+                # Reported errors are cleared.
+                olc.synchronize()
+                context.put(
+                    "i", olc.to_device(context, np.array([2], dtype=np.int64), "i"), "input"
+                )
+                session.run(context)
+                with self.assertRaisesRegex(ValueError, "zero divisor"):
+                    olc.to_host(context.get("q"))
+                olc.synchronize()
+                # An error in one context is reported when reading another one.
+                session.run(context)
+                other = olc.make_runtime_context()
+                clean = olc.to_device(other, np.ones(2, dtype=np.float32), "clean")
+                with self.assertRaisesRegex(ValueError, "zero divisor"):
+                    olc.to_host(clean)
+                olc.synchronize()
+                # An error survives the context that recorded it.
+                session.run(context)
+                del context
+                with self.assertRaisesRegex(ValueError, "zero divisor"):
+                    olc.to_host(clean)
+                olc.synchronize()
+
     def test_binary_mixed_pow_and_floating_mod(self):
         a = np.array([[2**54 + 1], [-3]], dtype=np.int64)
         b = np.array([0, 1, 2], dtype=np.uint8)

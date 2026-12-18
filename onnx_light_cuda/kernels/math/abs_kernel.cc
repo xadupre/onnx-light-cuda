@@ -5,6 +5,7 @@
 #include "onnx_light_cuda/kernels/math/abs_kernel.h"
 
 #include "onnx_light_cuda/kernels/kernel_registration.h"
+#include "onnx_light_cuda/memory/cuda_arena.h"
 
 #include "ml_cuda_compute/math/abs.h"
 #include "ml_cuda_compute/runtime.h"
@@ -57,8 +58,11 @@ void AbsKernel::operator()(const Tensor &x, Tensor &output) const {
   ml_cuda_compute::SetDevice(device_index);
   const void *px = x.device_data();
   void *py = output.device_data();
-  ml_cuda_compute::RequireDevicePointer(device_index, px);
-  ml_cuda_compute::RequireDevicePointer(device_index, py);
+  // Buffers allocated by a native CudaArena are known to be device memory.
+  if (!NativeCudaArena(x))
+    ml_cuda_compute::RequireDevicePointer(device_index, px);
+  if (!NativeCudaArena(output))
+    ml_cuda_compute::RequireDevicePointer(device_index, py);
   switch (static_cast<DataType>(x.data_type)) {
   case DataType::FLOAT:
     ml_cuda_compute::AbsFloat32(static_cast<const float *>(px), static_cast<float *>(py), n);

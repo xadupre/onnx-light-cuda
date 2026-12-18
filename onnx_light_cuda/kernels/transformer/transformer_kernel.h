@@ -77,8 +77,10 @@ inline ml_cuda_compute::BroadcastLayout Layout(const Shape &input, const Shape &
   return result;
 }
 
+/// Checks that a tensor's buffer is CUDA memory on its device, unless a native
+/// CudaArena allocated it, which guarantees it without a CUDA runtime query.
 inline void RequireCudaMemory(const Tensor &tensor) {
-  if (tensor.size_bytes() != 0)
+  if (tensor.size_bytes() != 0 && !NativeCudaArena(tensor))
     ml_cuda_compute::RequireDevicePointer(sym::GPUIndex(tensor.device()), tensor.device_data());
 }
 
@@ -131,10 +133,43 @@ inline Tensor Output(rt::RuntimeContext &ctx, int slot, int32_t type, const Shap
 
 inline Tensor Temporary(rt::RuntimeContext &ctx, int32_t type, const Shape &shape) {
   Tensor tensor = ctx.MakeTemporaryTensor(type, shape, rt::PackedByteSize(type, Count(shape)));
-  if (!UsesNativeCudaArena(ctx))
-    RequireCudaMemory(tensor);
+  RequireCudaMemory(tensor);
   return tensor;
 }
+
+/// Device flag a kernel sets when it detects invalid data. With the native
+/// arena, the arena's flag is checked later, at the next synchronization or
+/// host copy, so the kernel does not block the host. Otherwise a temporary
+/// flag is read back by :cpp:func:`Check`, which waits for the kernel.
+class DeviceErrorFlag {
+public:
+  DeviceErrorFlag(rt::RuntimeContext &ctx, DeviceError kind) : ctx_(ctx) {
+    if (CudaArena *arena = NativeCudaArena(ctx)) {
+      data_ = arena->ErrorFlag(kind);
+    } else {
+      flag_ = Temporary(ctx, DataType::INT32, {});
+      data_ = static_cast<int32_t *>(flag_.device_data());
+      ml_cuda_compute::ZeroAsync(sym::GPUIndex(ctx.device()), data_, sizeof(int32_t));
+    }
+  }
+
+  int32_t *data() const noexcept { return data_; }
+
+  /// Throws ``message`` if the temporary flag is set; deferred with the native arena.
+  void Check(const std::string &message) const {
+    if (!flag_.is_device_resident())
+      return;
+    int32_t invalid = 0;
+    ml_cuda_compute::Copy(sym::GPUIndex(ctx_.device()), &invalid, data_, sizeof(invalid),
+                          ml_cuda_compute::CopyKind::kDeviceToHost);
+    Require(invalid == 0, message);
+  }
+
+private:
+  rt::RuntimeContext &ctx_;
+  Tensor flag_;
+  int32_t *data_ = nullptr;
+};
 
 /// Waits for queued kernels before a temporary workspace returns to the arena,
 /// unless the native arena frees or reuses it in legacy-default-stream order.
