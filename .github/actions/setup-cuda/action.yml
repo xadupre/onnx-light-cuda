@@ -3,27 +3,46 @@ description: Installs nvcc, CUDA runtime and static cuBLAS development files.
 
 inputs:
   version:
-    description: CUDA version with a dash, e.g. 13-0.
+    description: CUDA version with a dash, e.g. 13-4.
     required: false
-    default: "13-0"
+    default: "13-4"
 
 runs:
   using: composite
   steps:
     - name: Install nvcc, cudart and cuBLAS
       shell: bash
+      env:
+        CUDA_VERSION: ${{ inputs.version }}
       run: |
-        arch=$(uname -m)
-        repo_arch=$([ "${arch}" = "aarch64" ] && echo sbsa || echo x86_64)
-        wget -q "https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/${repo_arch}/cuda-keyring_1.1-1_all.deb"
-        sudo dpkg -i cuda-keyring_1.1-1_all.deb
-        rm cuda-keyring_1.1-1_all.deb
+        . /etc/os-release
+        if [[ "$ID" != ubuntu || ! "$VERSION_ID" =~ ^[0-9]{2}\.[0-9]{2}$ ]]; then
+          echo "::error::Unsupported distribution for CUDA APT packages: $PRETTY_NAME"
+          exit 1
+        fi
+        case "$(dpkg --print-architecture)" in
+          amd64) repo_arch=x86_64 ;;
+          arm64) repo_arch=sbsa ;;
+          *) echo "::error::Unsupported architecture for CUDA APT packages"; exit 1 ;;
+        esac
+        if [[ ! "$CUDA_VERSION" =~ ^[0-9]+-[0-9]+$ ]]; then
+          echo "::error::CUDA version must be in major-minor format"
+          exit 1
+        fi
+
+        repo="https://developer.download.nvidia.com/compute/cuda/repos/ubuntu${VERSION_ID/./}/${repo_arch}"
+        keyring=$(mktemp --suffix=.deb)
+        trap 'rm -f -- "$keyring"' EXIT
+        echo "Installing CUDA $CUDA_VERSION from $repo"
+        curl --fail --silent --show-error --location --retry 3 \
+          --output "$keyring" "$repo/cuda-keyring_1.1-1_all.deb"
+        sudo dpkg -i "$keyring"
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends \
-          "cuda-nvcc-${{ inputs.version }}" "cuda-cudart-dev-${{ inputs.version }}" \
-          "libcublas-dev-${{ inputs.version }}"
-        version="${{ inputs.version }}"
-        cuda_home="/usr/local/cuda-${version/-/.}"
+          "cuda-nvcc-$CUDA_VERSION" "cuda-cudart-dev-$CUDA_VERSION" \
+          "libcublas-dev-$CUDA_VERSION"
+        cuda_home="/usr/local/cuda-${CUDA_VERSION/-/.}"
         "${cuda_home}/bin/nvcc" --version
         echo "${cuda_home}/bin" >> "$GITHUB_PATH"
         echo "CUDA_HOME=${cuda_home}" >> "$GITHUB_ENV"
+        echo "CUDACXX=${cuda_home}/bin/nvcc" >> "$GITHUB_ENV"
