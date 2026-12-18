@@ -188,18 +188,16 @@ class _CudaRunner:
         from onnx_light.onnx_py._onnxpykernels import runtime
 
         import onnx_light_cuda as olc
-        from onnx_light_cuda._device import _make_native_cuda_arena
+        from onnx_light_cuda._device import _arena_statistics
 
         self.olc = olc
+        self.arena_statistics = _arena_statistics
         self.names = names
         proto = onnx_lib.load(str(model), load_external_data=False)
         if optimize or last_token_logits:
             proto = olc.optimize_model_for_cuda(proto, last_token_logits=last_token_logits)
         opset = next(o.version for o in proto.opset_import if o.domain in ("", "ai.onnx"))
-        self.arena = _make_native_cuda_arena()
-        self.context = olc.make_runtime_context(
-            opset=opset, arena=self.arena, allow_host_tensors=True
-        )
+        self.context = olc.make_runtime_context(opset=opset, allow_host_tensors=True)
         self.context.release_intermediates = True
         olc.set_kernel_usage_recording(self.context, True)
         gather_indices = {
@@ -234,11 +232,12 @@ class _CudaRunner:
     def run(self, verbose=0, label="onnx-light-cuda"):
         self.dispatch()
         if verbose >= 2:
+            stats = self.arena_statistics(self.context)
             _progress(
                 verbose,
                 f"{label}: dispatch returned; synchronizing GPU "
-                f"(arena peak: {self.arena.peak_allocated_size / 2**20:.1f} MiB live, "
-                f"{self.arena.reserved_size / 2**20:.1f} MiB currently reserved)",
+                f"(arena peak: {stats['peak_allocated_size'] / 2**20:.1f} MiB live, "
+                f"{stats['reserved_size'] / 2**20:.1f} MiB currently reserved)",
                 level=2,
             )
         self.olc.synchronize()

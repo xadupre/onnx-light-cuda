@@ -11,7 +11,7 @@ from onnx_light.ext_test_case import ExtTestCase
 from onnx_light.onnx_py._onnxpykernels import runtime
 
 import onnx_light_cuda as olc
-from onnx_light_cuda._device import _make_native_cuda_arena
+from onnx_light_cuda._device import _arena_statistics
 
 
 class TestDeviceHelpers(ExtTestCase):
@@ -33,17 +33,18 @@ class TestDeviceHelpers(ExtTestCase):
             self.skipTest("No CUDA device available")
         large = np.zeros(1 << 20, dtype=np.float32)
         values = np.array([7, -3], dtype=np.float32)
-        for create_arena in (olc.CudaArena, _make_native_cuda_arena):
-            with self.subTest(arena=create_arena.__name__):
-                arena = create_arena()
+        for arena in (olc.CudaArena(), None):
+            with self.subTest(native=arena is None):
                 context = olc.make_runtime_context(arena=arena, register=False)
                 temporary = olc.to_device(context, large)
                 del temporary
 
                 small = olc.to_device(context, values)
-                self.assertEqual(arena.reserved_size, values.nbytes)
+                self.assertEqual(_arena_statistics(context)["reserved_size"], values.nbytes)
                 temporary = olc.to_device(context, large)
-                self.assertEqual(arena.reserved_size, values.nbytes + large.nbytes)
+                self.assertEqual(
+                    _arena_statistics(context)["reserved_size"], values.nbytes + large.nbytes
+                )
                 self.assertEqualArray(values, olc.to_host(small))
                 del temporary
 
