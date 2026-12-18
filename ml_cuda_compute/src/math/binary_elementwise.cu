@@ -37,11 +37,8 @@ void BinaryElementwise(BinaryOp op, BinaryType lhs_type, BinaryType rhs_type, co
                        BroadcastLayout rhs_layout, int32_t *error, float alpha) {
   if (op != BinaryOp::Pow && lhs_type != rhs_type)
     throw std::invalid_argument("CUDA binary operand types must match except for Pow.");
-  if (BinaryNeedsErrorBuffer(op, lhs_type)) {
-    if (!error)
-      throw std::invalid_argument("Checked CUDA binary operation requires an error buffer.");
-    detail::Check(cudaMemset(error, 0, sizeof(*error)), "binary elementwise validation");
-  }
+  if (BinaryNeedsErrorBuffer(op, lhs_type) && !error)
+    throw std::invalid_argument("Checked CUDA binary operation requires an error buffer.");
   const binary_detail::Arguments args{lhs,        rhs,        output, count,
                                       lhs_layout, rhs_layout, error,  alpha};
   binary_detail::DispatchType(lhs_type, [&](auto tag) {

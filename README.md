@@ -115,6 +115,10 @@ PyTorch CUDA tensor `x` as an input without a copy. A device output can also fee
 another context directly. See the examples in `docs/examples`.
 The CUDA kernels and transfer helpers require nonempty device buffers to be backed
 by CUDA device memory on the corresponding `GPU<i>`.
+With the default native arena, kernels do not block the host to report invalid
+data such as an out-of-bounds `Gather` index or an integer division by zero:
+`synchronize()` or `to_host()` raises the error afterwards. Contexts using a
+Python arena still raise it from `session.run`.
 
 Registration functions:
 

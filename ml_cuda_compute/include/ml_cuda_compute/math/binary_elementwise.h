@@ -57,7 +57,7 @@ bool BinaryNeedsErrorBuffer(BinaryOp op, BinaryType lhs_type);
 
 /// Comparisons write bool; other operations write the left operand type.
 /// Only Pow accepts different operand types. Checked integer operations require a device
-/// error flag (cleared before launch); a nonzero flag invalidates the result.
+/// error flag, set to a nonzero value for invalid results and never cleared here.
 void BinaryElementwise(BinaryOp op, BinaryType lhs_type, BinaryType rhs_type, const void *lhs,
                        const void *rhs, void *output, int64_t count, BroadcastLayout lhs_layout,
                        BroadcastLayout rhs_layout, int32_t *error = nullptr, float alpha = 1.f);

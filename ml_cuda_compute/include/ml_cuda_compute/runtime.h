@@ -66,6 +66,11 @@ private:
 void Copy(int device_index, void *destination, const void *source, std::size_t bytes,
           CopyKind kind);
 
+/// Zeroes ``bytes`` bytes of device memory, ordered on the legacy default stream
+/// without waiting for it.
+/// @throws std::runtime_error on failure.
+void ZeroAsync(int device_index, void *data, std::size_t bytes);
+
 /// Blocks until every operation queued on ``device_index`` completes and
 /// reports any asynchronous kernel failure.
 /// @throws std::runtime_error on failure.

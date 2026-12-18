@@ -71,9 +71,10 @@ NB_MODULE(_cudaregister, m) {
         "Returns the number of visible CUDA devices, 0 when none is available.");
 
   m.def(
-      "synchronize", [](int device_index) { ml_cuda_compute::Synchronize(device_index); },
+      "synchronize", [](int device_index) { onnx_light_cuda::Synchronize(device_index); },
       nb::arg("device_index") = 0,
-      "Waits for every operation queued on a CUDA device and reports asynchronous failures.");
+      "Waits for every operation queued on a CUDA device and reports asynchronous failures, "
+      "including invalid data detected by kernels running on native CUDA arenas.");
 
   m.def(
       "register_all_kernels", []() { onnx_light_cuda::RegisterAllKernels(); },
@@ -217,6 +218,8 @@ NB_MODULE(_cudaregister, m) {
         ml_cuda_compute::Copy(sym_ns::GPUIndex(tensor.device()), output.data(),
                               tensor.device_data(), tensor.size_bytes(),
                               ml_cuda_compute::CopyKind::kDeviceToHost);
+        if (auto *arena = onnx_light_cuda::NativeCudaArena(tensor))
+          arena->CheckDeviceErrors();
       },
       nb::arg("tensor"), nb::arg("output"),
       "Copies a GPU-resident tensor into a preallocated contiguous uint8 host array.");

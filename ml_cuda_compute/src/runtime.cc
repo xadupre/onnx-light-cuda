@@ -132,6 +132,13 @@ void Copy(int device_index, void *destination, const void *source, std::size_t b
   detail::Check(cudaMemcpy(destination, source, bytes, cuda_kind), "cudaMemcpy");
 }
 
+void ZeroAsync(int device_index, void *data, std::size_t bytes) {
+  if (bytes == 0)
+    return;
+  SetDevice(device_index);
+  detail::Check(cudaMemsetAsync(data, 0, bytes, cudaStreamLegacy), "cudaMemsetAsync");
+}
+
 void Synchronize(int device_index) {
   SetDevice(device_index);
   detail::Check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");

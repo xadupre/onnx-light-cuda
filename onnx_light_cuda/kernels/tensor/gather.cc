@@ -48,18 +48,14 @@ void TransformerKernel::RunGather(rt::RuntimeContext &ctx) {
                           indices.size_bytes(), ml_cuda_compute::CopyKind::kHostToDevice);
   }
   Tensor y = Output(ctx, 0, x.data_type, shape);
-  Tensor error = Temporary(ctx, DataType::INT32, {});
+  const DeviceErrorFlag error(ctx, DeviceError::kGatherIndex);
   const auto *index_data =
       indices.is_device_resident() ? indices.device_data() : uploaded.device_data();
-  ml_cuda_compute::Gather(x.device_data(), static_cast<const int64_t *>(index_data),
-                          y.device_data(), rt::ElementSize(x.data_type),
-                          x.shape.product(0, axis, "Gather"), x.shape[axis],
-                          x.shape.product(axis + 1, x.shape.size(), "Gather"),
-                          indices.element_count(), static_cast<int32_t *>(error.device_data()));
-  int32_t invalid = 0;
-  ml_cuda_compute::Copy(sym::GPUIndex(ctx.device()), &invalid, error.device_data(), sizeof(invalid),
-                        ml_cuda_compute::CopyKind::kDeviceToHost);
-  Require(invalid == 0, "Gather index out of bounds.");
+  ml_cuda_compute::Gather(
+      x.device_data(), static_cast<const int64_t *>(index_data), y.device_data(),
+      rt::ElementSize(x.data_type), x.shape.product(0, axis, "Gather"), x.shape[axis],
+      x.shape.product(axis + 1, x.shape.size(), "Gather"), indices.element_count(), error.data());
+  error.Check("Gather index out of bounds.");
   Put(ctx, 0, std::move(y));
 }
 
