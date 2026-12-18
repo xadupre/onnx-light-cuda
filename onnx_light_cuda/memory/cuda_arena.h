@@ -83,7 +83,8 @@ CudaArena *NativeCudaArena(const ONNX_LIGHT_NAMESPACE::core::runtime::Tensor &te
 /// Reports the device errors recorded by every :cpp:class:`CudaArena` on
 /// ``device_index``, waiting for the queued kernels of arenas that requested
 /// an error flag. Errors from any context on that GPU are reported, since an
-/// invalid result in one context may feed tensors read through another.
+/// invalid result in one context may feed tensors read through another, and
+/// so are errors pending in arenas destroyed since the last check.
 void CheckDeviceErrors(int device_index);
 
 /// Waits for every operation queued on ``device_index``, then reports the
