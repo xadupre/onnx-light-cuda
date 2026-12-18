@@ -12,6 +12,7 @@ import pytest
 from onnx_light.onnx import TensorProto, helper, numpy_helper, save
 
 import onnx_light_cuda as olc
+from onnx_light_cuda._device import _arena_statistics
 from tools_ol_cuda.benchmark_model import (
     VALIDATION_CHUNK_SIZE,
     _CudaRunner,
@@ -105,7 +106,8 @@ def test_cuda_runner_releases_intermediates(local_model):
     for _ in range(2):
         runner.run()
         assert not runner.context.has("hidden")
-        assert runner.arena.reserved_size == runner.arena.total_allocated_size
+        stats = _arena_statistics(runner.context)
+        assert stats["reserved_size"] == stats["total_allocated_size"]
     logits, key, value = runner.device_outputs()
     assert tuple(logits.shape) == (1, 3, 4)
     assert tuple(key.shape) == tuple(value.shape) == (1, 1, 3, 4)

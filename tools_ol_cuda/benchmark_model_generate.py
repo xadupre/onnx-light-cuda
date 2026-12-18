@@ -87,6 +87,8 @@ def _model_info(model):
 
 
 def _generate(runner, read_logits, prompt, empty_cache, new_tokens, has_position_ids):
+    # The CUDA logits copy already waits for inference on the legacy default stream.
+    run = runner.dispatch if isinstance(runner, _CudaRunner) else runner.run
     generated = []
     elapsed = []
     tokens = prompt
@@ -104,7 +106,7 @@ def _generate(runner, read_logits, prompt, empty_cache, new_tokens, has_position
         if past == 0:
             feeds.update(empty_cache)
         runner.set_inputs(feeds, device_cache)
-        runner.run()
+        run()
         logits, *values = runner.device_outputs()
         logits = read_logits(logits)
         if not np.isfinite(logits[:, -1]).all():
@@ -152,6 +154,8 @@ def _measure_backend(
     for index in range(warmup):
         _generate(runner, read_logits, prompt, empty_cache, new_tokens, has_position_ids)
         _log(verbose, f"{backend}: warmup {index + 1}/{warmup} complete", level=3)
+    if warmup and backend == "onnx-light-cuda":
+        runner.finish_kernel_check()
 
     _log(verbose, f"{backend}: {repeat} timed runs")
     samples = []
@@ -159,6 +163,8 @@ def _measure_backend(
         tokens, prefill, decode = _generate(
             runner, read_logits, prompt, empty_cache, new_tokens, has_position_ids
         )
+        if not warmup and index == 0 and backend == "onnx-light-cuda":
+            runner.finish_kernel_check()
         samples.append((prefill, decode))
         _log(
             verbose,
@@ -166,8 +172,6 @@ def _measure_backend(
             f"{decode:.3f} ms per decode token",
             level=3,
         )
-    if backend == "onnx-light-cuda":
-        runner.check_kernels()
     prefill, decode = np.median(samples, axis=0)
     _log(verbose, f"{backend}: median {prefill:.3f} ms prefill, {decode:.3f} ms per decode token")
     return tokens, prefill, decode

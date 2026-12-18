@@ -13,6 +13,24 @@
 #include <string>
 
 namespace ml_cuda_compute {
+namespace {
+
+bool SupportsMemoryPools(int device_index) {
+  struct DeviceSupport {
+    int index = -1;
+    bool supported = false;
+  };
+  static thread_local DeviceSupport last_device;
+  if (last_device.index != device_index) {
+    int supported = 0;
+    detail::Check(cudaDeviceGetAttribute(&supported, cudaDevAttrMemoryPoolsSupported, device_index),
+                  "cudaDeviceGetAttribute(cudaDevAttrMemoryPoolsSupported)");
+    last_device = {device_index, supported != 0};
+  }
+  return last_device.supported;
+}
+
+} // namespace
 
 int DeviceCount() noexcept {
   int count = 0;
@@ -67,10 +85,7 @@ DefaultStreamAllocation::DefaultStreamAllocation(int device_index, std::size_t b
     return;
   }
   SetDevice(device_index_);
-  int supported = 0;
-  detail::Check(cudaDeviceGetAttribute(&supported, cudaDevAttrMemoryPoolsSupported, device_index_),
-                "cudaDeviceGetAttribute(cudaDevAttrMemoryPoolsSupported)");
-  pooled_ = supported != 0;
+  pooled_ = SupportsMemoryPools(device_index_);
   if (pooled_) {
     detail::Check(cudaMallocAsync(&data_, bytes, cudaStreamLegacy), "cudaMallocAsync");
   } else {

@@ -6,6 +6,7 @@
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
+#include <nanobind/stl/shared_ptr.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/tuple.h>
 #include <nanobind/stl/vector.h>
@@ -19,6 +20,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -119,6 +121,41 @@ NB_MODULE(_cudaregister, m) {
       },
       nb::arg("context"), nb::arg("enabled"),
       "Enables or disables kernel usage recording on this context (disabled by default).");
+
+  m.def(
+      "make_native_runtime_context",
+      [](int device_index, std::int64_t opset, bool allow_host_tensors, bool register_kernels) {
+        // onnx-light's Python RuntimeContext only accepts Python arenas, so the
+        // context owning a native CudaArena is created here.
+        const sym_ns::Device device = sym_ns::MakeGPUDevice(device_index);
+        auto context = std::make_unique<rt_ns::RuntimeContext>(
+            rt_ns::KernelContext(rt_ns::DefaultOpset(opset)),
+            rt_ns::RuntimeContextOptions{.device = device,
+                                         .device_arena =
+                                             std::make_shared<onnx_light_cuda::CudaArena>(device),
+                                         .allow_host_tensors = allow_host_tensors});
+        if (register_kernels)
+          onnx_light_cuda::RegisterAllKernelsForSession(*context, true);
+        return context.release();
+      },
+      nb::arg("device_index"), nb::arg("opset"), nb::arg("allow_host_tensors"),
+      nb::arg("register_kernels"), nb::rv_policy::take_ownership,
+      "Creates a GPU RuntimeContext owning a native CudaArena, which allocates "
+      "without Python callbacks.");
+
+  m.def(
+      "arena_statistics",
+      [](const rt_ns::RuntimeContext &context) {
+        const auto &arena = context.device_arena();
+        if (!arena)
+          throw std::invalid_argument("arena_statistics: the context has no DeviceArena.");
+        nb::dict stats;
+        stats["total_allocated_size"] = arena->TotalAllocatedSize();
+        stats["peak_allocated_size"] = arena->PeakAllocatedSize();
+        stats["reserved_size"] = arena->ReservedSize();
+        return stats;
+      },
+      nb::arg("context"), "Returns the memory statistics of the context's DeviceArena.");
 
   m.def(
       "allocate_buffer",

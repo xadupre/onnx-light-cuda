@@ -11,6 +11,7 @@ from onnx_light.ext_test_case import ExtTestCase
 from onnx_light.onnx_py._onnxpykernels import runtime
 
 import onnx_light_cuda as olc
+from onnx_light_cuda._device import _arena_statistics
 
 
 class TestDeviceHelpers(ExtTestCase):
@@ -30,19 +31,22 @@ class TestDeviceHelpers(ExtTestCase):
     def test_default_arena_does_not_pin_a_large_block_with_a_small_tensor(self):
         if olc.device_count() == 0:
             self.skipTest("No CUDA device available")
-        arena = olc.CudaArena()
-        context = olc.make_runtime_context(arena=arena, register=False)
         large = np.zeros(1 << 20, dtype=np.float32)
-        temporary = olc.to_device(context, large)
-        del temporary
-
         values = np.array([7, -3], dtype=np.float32)
-        small = olc.to_device(context, values)
-        self.assertEqual(arena.reserved_size, values.nbytes)
-        temporary = olc.to_device(context, large)
-        self.assertEqual(arena.reserved_size, values.nbytes + large.nbytes)
-        self.assertEqualArray(values, olc.to_host(small))
-        del temporary
+        for arena in (olc.CudaArena(), None):
+            with self.subTest(native=arena is None):
+                context = olc.make_runtime_context(arena=arena, register=False)
+                temporary = olc.to_device(context, large)
+                del temporary
+
+                small = olc.to_device(context, values)
+                self.assertEqual(_arena_statistics(context)["reserved_size"], values.nbytes)
+                temporary = olc.to_device(context, large)
+                self.assertEqual(
+                    _arena_statistics(context)["reserved_size"], values.nbytes + large.nbytes
+                )
+                self.assertEqualArray(values, olc.to_host(small))
+                del temporary
 
     def test_to_device_requires_gpu_context(self):
         context = runtime.RuntimeContext(runtime.KernelContext(runtime.default_opset(18)))

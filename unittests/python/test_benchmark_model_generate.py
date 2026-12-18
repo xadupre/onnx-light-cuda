@@ -33,8 +33,11 @@ def test_generation_uses_local_model_at_native_precision(
 
 def test_generation_without_position_ids(local_model, run_benchmark):
     model = local_model("float32", with_position_ids=False)
-    result = run_benchmark("benchmark_model_generate", model, "--new-tokens", "3", "--quiet")
+    result = run_benchmark(
+        "benchmark_model_generate", model, "--new-tokens", "3", "--warmup", "0", "--quiet"
+    )
     assert "Speedup (ORT / onnx-light-cuda)" in result.stdout
+    assert "0 warmups" in result.stdout
 
 
 def test_generation_with_last_token_logits(local_model, run_benchmark):

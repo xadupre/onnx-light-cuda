@@ -6,6 +6,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- `MatMul` runs on cuBLASLt with a workspace allocated from the context's arena,
+  so cuBLAS no longer reserves device memory outside the arena.
+- FP16 `RotaryEmbedding` fast path for full 128-wide heads, and lower per-node
+  host overhead with the default native CUDA arena.
 - CUDA prefill and cached decoding for Llama models exported to ONNX with the
   `block` strategy, including batched `MatMul`, device-side KV cache `Concat`,
   and the operators needed for normalization, rotary embeddings and causal masks.

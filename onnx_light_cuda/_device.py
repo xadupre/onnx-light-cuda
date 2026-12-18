@@ -55,6 +55,12 @@ class CudaArena(runtime.DeviceArena):
         _extension().copy_buffer(destination, source, nbytes)
 
 
+def _arena_statistics(context: Any) -> dict[str, int]:
+    """Returns ``total_allocated_size``, ``peak_allocated_size`` and ``reserved_size``
+    of ``context``'s arena, including a native arena not visible from Python."""
+    return dict(_extension().arena_statistics(context))
+
+
 def make_runtime_context(
     device_index: int = 0,
     opset: int = 18,
@@ -66,14 +72,17 @@ def make_runtime_context(
 
     :param device_index: CUDA device index
     :param opset: default ONNX opset of the kernel context
-    :param arena: device arena, a new :class:`CudaArena` when ``None``
+    :param arena: device arena; when ``None``, the context owns a native C++
+        CUDA arena that allocates without Python callbacks
     :param register: registers every onnx-light-cuda kernel on the context
     :param allow_host_tensors: accepts CPU control tensors (shapes/axes); data kernels
         still require GPU tensors
     :return: the runtime context
     """
     if arena is None:
-        arena = CudaArena(device_index)
+        return _extension().make_native_runtime_context(
+            device_index, opset, allow_host_tensors, register
+        )
     context = runtime.RuntimeContext(
         runtime.KernelContext(runtime.default_opset(opset)),
         device=f"GPU{device_index}",
