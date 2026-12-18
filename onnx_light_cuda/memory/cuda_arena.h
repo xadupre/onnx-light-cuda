@@ -80,6 +80,12 @@ inline bool UsesNativeCudaArena(const ONNX_LIGHT_NAMESPACE::core::runtime::Runti
 /// its device, or ``nullptr``. Such storage is known CUDA device memory.
 CudaArena *NativeCudaArena(const ONNX_LIGHT_NAMESPACE::core::runtime::Tensor &tensor);
 
+/// Reports the device errors recorded by every :cpp:class:`CudaArena` on
+/// ``device_index``, waiting for the queued kernels of arenas that requested
+/// an error flag. Errors from any context on that GPU are reported, since an
+/// invalid result in one context may feed tensors read through another.
+void CheckDeviceErrors(int device_index);
+
 /// Waits for every operation queued on ``device_index``, then reports the
 /// device errors recorded by every :cpp:class:`CudaArena` on that GPU.
 void Synchronize(int device_index);
@@ -92,7 +98,7 @@ CopyToDevice(ONNX_LIGHT_NAMESPACE::core::runtime::RuntimeContext &ctx,
 
 /// Copies a GPU-resident tensor into a new host tensor, waiting for every
 /// kernel queued on the legacy default stream. Reports the device errors
-/// recorded by the :cpp:class:`CudaArena` owning the tensor, if any.
+/// recorded by every :cpp:class:`CudaArena` on the tensor's GPU.
 ONNX_LIGHT_NAMESPACE::core::runtime::Tensor
 CopyToHost(const ONNX_LIGHT_NAMESPACE::core::runtime::Tensor &device_tensor);
 

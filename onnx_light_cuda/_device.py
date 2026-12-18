@@ -123,8 +123,8 @@ def to_host(tensor: Any) -> np.ndarray:
     """Copies a GPU-resident onnx-light ``Tensor`` into a new NumPy array.
 
     The copy waits for every kernel queued on the default stream. It raises
-    :class:`ValueError` for invalid data recorded by kernels running on the
-    tensor's native arena (see :func:`synchronize`).
+    :class:`ValueError` for invalid data recorded by kernels of any native-arena
+    context on the tensor's GPU (see :func:`synchronize`).
     """
     dtype = np.dtype(tensor_dtype_to_np_dtype(tensor.data_type))
     shape = tuple(tensor.shape)

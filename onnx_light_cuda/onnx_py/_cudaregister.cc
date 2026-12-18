@@ -218,8 +218,7 @@ NB_MODULE(_cudaregister, m) {
         ml_cuda_compute::Copy(sym_ns::GPUIndex(tensor.device()), output.data(),
                               tensor.device_data(), tensor.size_bytes(),
                               ml_cuda_compute::CopyKind::kDeviceToHost);
-        if (auto *arena = onnx_light_cuda::NativeCudaArena(tensor))
-          arena->CheckDeviceErrors();
+        onnx_light_cuda::CheckDeviceErrors(sym_ns::GPUIndex(tensor.device()));
       },
       nb::arg("tensor"), nb::arg("output"),
       "Copies a GPU-resident tensor into a preallocated contiguous uint8 host array.");

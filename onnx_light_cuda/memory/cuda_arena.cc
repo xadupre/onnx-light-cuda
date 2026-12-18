@@ -110,12 +110,17 @@ CudaArena *NativeCudaArena(const rt_ns::Tensor &tensor) {
   return storage ? AsNativeArena(storage->arena(), tensor.device()) : nullptr;
 }
 
-void Synchronize(int device_index) {
-  ml_cuda_compute::Synchronize(device_index);
+void CheckDeviceErrors(int device_index) {
+  const sym_ns::Device device = sym_ns::MakeGPUDevice(device_index);
   std::lock_guard lock(arenas_mutex);
   for (CudaArena *arena : Arenas())
-    if (arena->device() == sym_ns::MakeGPUDevice(device_index))
+    if (arena->device() == device)
       arena->CheckDeviceErrors();
+}
+
+void Synchronize(int device_index) {
+  ml_cuda_compute::Synchronize(device_index);
+  CheckDeviceErrors(device_index);
 }
 
 std::unique_ptr<rt_ns::DeviceBlock> CudaArena::AllocateBlock(std::size_t bytes) {
@@ -162,8 +167,7 @@ rt_ns::Tensor CopyToHost(const rt_ns::Tensor &device_tensor) {
     ml_cuda_compute::Copy(device_index, host.mutable_bytes(), device_tensor.device_data(),
                           device_tensor.size_bytes(), ml_cuda_compute::CopyKind::kDeviceToHost);
   }
-  if (CudaArena *arena = NativeCudaArena(device_tensor))
-    arena->CheckDeviceErrors();
+  CheckDeviceErrors(device_index);
   return host;
 }
 

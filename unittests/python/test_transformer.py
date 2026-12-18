@@ -375,6 +375,13 @@ class TestTransformer(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "zero divisor"):
                     olc.to_host(context.get("q"))
                 olc.synchronize()
+                # An error in one context is reported when reading another one.
+                session.run(context)
+                other = olc.make_runtime_context()
+                clean = olc.to_device(other, np.ones(2, dtype=np.float32), "clean")
+                with self.assertRaisesRegex(ValueError, "zero divisor"):
+                    olc.to_host(clean)
+                olc.synchronize()
 
     def test_binary_mixed_pow_and_floating_mod(self):
         a = np.array([[2**54 + 1], [-3]], dtype=np.int64)
