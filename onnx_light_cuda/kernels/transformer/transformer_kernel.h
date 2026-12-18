@@ -9,6 +9,7 @@
 #include "ml_cuda_compute/types.h"
 #include "onnx_core/runtime/kernels/node_helpers.h"
 #include "onnx_light_cuda/kernels/kernel_registration.h"
+#include "onnx_light_cuda/memory/cuda_arena.h"
 
 #include <algorithm>
 #include <cmath>
@@ -18,6 +19,7 @@
 #include <numeric>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -30,9 +32,9 @@ using rt::Shape;
 using rt::Tensor;
 namespace transformer {
 
-inline void Require(bool condition, const std::string &message) {
+inline void Require(bool condition, std::string_view message) {
   if (!condition)
-    throw std::invalid_argument("onnx_light_cuda: " + message);
+    throw std::invalid_argument("onnx_light_cuda: " + std::string(message));
 }
 
 inline int64_t Axis(int64_t axis, size_t rank) {
@@ -111,12 +113,12 @@ inline std::vector<int64_t> Indices(const Tensor &x, rt::RuntimeContext &ctx, si
 
 inline const Tensor &DeviceInput(const NodeProto &node, const rt::RuntimeContext &ctx, int index) {
   const Tensor &x = rt::GetInput(node, index, ctx);
-  Require(x.is_device_resident() && x.device() == ctx.device(),
-          node.op_type() + " input " + std::to_string(index) +
-              " must reside on the context's GPU.");
-  int64_t count = Count(x.shape);
-  Require(x.size_bytes() == rt::PackedByteSize(x.data_type, count),
-          node.op_type() + " input buffer does not match its shape and data type.");
+  if (!x.is_device_resident() || x.device() != ctx.device())
+    throw std::invalid_argument("onnx_light_cuda: " + node.op_type() + " input " +
+                                std::to_string(index) + " must reside on the context's GPU.");
+  if (x.size_bytes() != rt::PackedByteSize(x.data_type, Count(x.shape)))
+    throw std::invalid_argument("onnx_light_cuda: " + node.op_type() +
+                                " input buffer does not match its shape and data type.");
   RequireCudaMemory(x);
   return x;
 }
@@ -129,8 +131,16 @@ inline Tensor Output(rt::RuntimeContext &ctx, int slot, int32_t type, const Shap
 
 inline Tensor Temporary(rt::RuntimeContext &ctx, int32_t type, const Shape &shape) {
   Tensor tensor = ctx.MakeTemporaryTensor(type, shape, rt::PackedByteSize(type, Count(shape)));
-  RequireCudaMemory(tensor);
+  if (!UsesNativeCudaArena(ctx))
+    RequireCudaMemory(tensor);
   return tensor;
+}
+
+/// Waits for queued kernels before a temporary workspace returns to the arena,
+/// unless the native arena frees or reuses it in legacy-default-stream order.
+inline void WaitBeforeReleasingWorkspace(rt::RuntimeContext &ctx) {
+  if (!UsesNativeCudaArena(ctx))
+    ml_cuda_compute::Synchronize(sym::GPUIndex(ctx.device()));
 }
 
 inline ml_cuda_compute::ScalarType Type(const Tensor &x) {
@@ -152,14 +162,16 @@ inline void SameType(const Tensor &x, const Tensor &other) {
 
 class TransformerKernel final : public rt::KernelBase {
 public:
-  TransformerKernel(const NodeProto &node, const rt::KernelContext &ctx) : KernelBase(ctx) {
+  TransformerKernel(const NodeProto &node, const rt::KernelContext &ctx)
+      : KernelBase(ctx), kernel_name_("onnx_light_cuda::" + node.op_type()) {
     set_node(node);
   }
 
   void Run(rt::RuntimeContext &ctx) override {
     const std::string &op = node_->op_type();
-    Require(sym::IsGPU(ctx.device()), op + " requires a CUDA device context.");
-    ctx.RecordKernelUsage("onnx_light_cuda::" + op);
+    if (!sym::IsGPU(ctx.device()))
+      throw std::invalid_argument("onnx_light_cuda: " + op + " requires a CUDA device context.");
+    ctx.RecordKernelUsage(kernel_name_);
     ml_cuda_compute::SetDevice(sym::GPUIndex(ctx.device()));
     if (op == "Concat")
       RunConcat(ctx);
@@ -200,6 +212,8 @@ public:
   }
 
 private:
+  const std::string kernel_name_;
+
   const Tensor &Input(rt::RuntimeContext &ctx, int index) const {
     return DeviceInput(*node_, ctx, index);
   }

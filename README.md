@@ -51,8 +51,11 @@ This option requires a visible CUDA GPU and takes precedence over
 `CMAKE_CUDA_ARCHITECTURES`. For a direct CMake build, set
 `-DONNX_LIGHT_CUDA_NATIVE_ARCHITECTURES=ON` at configuration time.
 
-The CUDA runtime is linked statically. cuBLAS implements matrix multiplication
+The CUDA runtime is linked statically. cuBLASLt implements matrix multiplication
 and is linked statically on Linux; on Windows, the cuBLAS DLLs must be on `PATH`.
+cuBLASLt allocates no data buffers: its workspace comes from the context's arena.
+Like every CUDA kernel, its code is loaded into device memory once per process
+(lazily by default, about 2 MiB), outside any arena.
 
 Core CI builds and tests the onnx-light integration on Linux and the standalone
 `ml_cuda_compute` library on Windows. The macOS job runs the Python model
@@ -179,11 +182,15 @@ the same tokens, not the time to compute the same output tensors.
 Both benchmarks print progress on stderr by default. `-v` adds session details,
 `-vv` adds per-run timings, and `--quiet` keeps only the final report on stdout.
 In the forward-pass benchmark, the first warmup also supplies the outputs for
-validation. If `--warmup 0` is set, validation still needs one untimed run.
+validation. CUDA kernel usage is recorded during validation, not throughout
+timed passes. With `--warmup 0`, the forward benchmark still performs one
+untimed validation run; generation checks the first timed run instead.
 Ctrl+C stops the active benchmark worker.
 The CUDA runner releases intermediates at their last use and disables arena
 block retention. This prevents oversized cached blocks from inflating physical
 GPU memory use far beyond the live tensor sizes during long prefills.
+Arena statistics include `MatMul` workspaces but exclude memory cached by
+CUDA's memory pool and loaded kernel code.
 
 ### Transformer operator coverage
 

@@ -86,7 +86,7 @@ void TransformerKernel::RunAttention(rt::RuntimeContext &ctx) {
       workspace.is_device_resident() ? static_cast<float *>(workspace.device_data()) : nullptr,
       type, batch, heads, kh, sequence, total, width, vw, scale, causal != 0, hf, mask_layout);
   if (needs_scores)
-    ml_cuda_compute::Synchronize(sym::GPUIndex(ctx.device()));
+    WaitBeforeReleasingWorkspace(ctx);
   Put(ctx, 0, std::move(y));
   if (HasOutput(1))
     Put(ctx, 1, std::move(present_k));

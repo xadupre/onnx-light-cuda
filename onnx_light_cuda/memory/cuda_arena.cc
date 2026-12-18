@@ -8,6 +8,7 @@
 
 #include <stdexcept>
 #include <string>
+#include <typeinfo>
 
 namespace onnx_light_cuda {
 
@@ -46,6 +47,11 @@ CudaArena::CudaArena(sym_ns::Device device, std::size_t retention_cap)
     : rt_ns::DeviceArena((RequireGPUIndex(device, "CudaArena"), device), retention_cap) {}
 
 CudaArena::~CudaArena() = default;
+
+bool UsesNativeCudaArena(const rt_ns::RuntimeContext &ctx) {
+  const auto &arena = ctx.device_arena();
+  return arena && typeid(*arena) == typeid(CudaArena) && arena->device() == ctx.device();
+}
 
 std::unique_ptr<rt_ns::DeviceBlock> CudaArena::AllocateBlock(std::size_t bytes) {
   return std::make_unique<CudaBlock>(sym_ns::GPUIndex(device()), bytes);

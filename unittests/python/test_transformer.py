@@ -654,6 +654,31 @@ class TestTransformer(unittest.TestCase):
                     )
                     self.close(y, expected, dtype)
 
+    def test_full_fp16_rotary_with_distinct_batch_and_position_caches(self):
+        rng = np.random.default_rng(42)
+        batch, seq, heads, width = 2, 5, 3, 128
+        x = rng.normal(size=(batch, seq, heads, width)).astype(np.float16)
+        angles = rng.normal(size=(batch, seq, width // 2))
+        cos, sin = np.cos(angles).astype(np.float16), np.sin(angles).astype(np.float16)
+        a, b = np.split(x, 2, axis=-1)
+        c, s = cos[:, :, None, :].astype(np.float64), sin[:, :, None, :]
+        expected = np.concatenate(
+            (a.astype(np.float64) * c + (-b * s), b.astype(np.float64) * c + (a * s)),
+            axis=-1,
+        ).astype(np.float16)
+        for heads_first in (True, False):
+            with self.subTest(heads_first=heads_first):
+
+                def layout(tensor):
+                    if heads_first:
+                        return tensor.transpose(0, 2, 1, 3)
+                    return tensor.reshape(batch, seq, heads * width)
+
+                (y,) = self.run_op(
+                    "RotaryEmbedding", {"x": layout(x), "cos": cos, "sin": sin}, num_heads=heads
+                )
+                np.testing.assert_array_equal(y, layout(expected))
+
     def test_attention_prefill_and_decode_with_gqa(self):
         rng = np.random.default_rng(4)
         for dtype in DTYPES:
@@ -901,6 +926,16 @@ class TestTransformer(unittest.TestCase):
             sum(x.nbytes for x in feeds.values()) + y.nbytes + 2 * (pk.nbytes + k.nbytes)
         )
         self.assertLessEqual(arena.peak_allocated_size, tensor_bytes)
+
+    def test_staged_attention_preserves_workspace_until_last_kernel(self):
+        width, keys = 8, 8193
+        q = np.zeros((1, 1, 1, width), dtype=np.float32)
+        k = np.zeros((1, 1, keys, width), dtype=np.float32)
+        v = np.linspace(0, 1, k.size, dtype=np.float32).reshape(k.shape)
+        for arena in (None, olc.CudaArena()):
+            with self.subTest(custom_arena=arena is not None):
+                (y,) = self.run_op("Attention", {"q": q, "k": k, "v": v}, arena=arena)
+                self.close(y, v.mean(axis=2, keepdims=True), np.float32)
 
 
 if __name__ == "__main__":

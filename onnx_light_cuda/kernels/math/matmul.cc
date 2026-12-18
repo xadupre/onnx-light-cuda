@@ -30,15 +30,19 @@ void TransformerKernel::RunMatMul(rt::RuntimeContext &ctx) {
   shape.push_back(n);
   Tensor y = Output(ctx, 0, a.data_type, shape);
   if (y.element_count()) {
+    struct Call {
+      const void *a, *b;
+      void *y;
+      int m, batches;
+    };
+    std::vector<Call> calls;
     const auto batches = Count(batch);
     if ((!br || !k) && batches <= max_int / m) {
-      ml_cuda_compute::MatMul(a.device_data(), b.device_data(), y.device_data(), type,
-                              static_cast<int>(m * batches), static_cast<int>(n),
-                              static_cast<int>(k), transpose_b);
+      calls.push_back(
+          {a.device_data(), b.device_data(), y.device_data(), static_cast<int>(m * batches), 1});
     } else if (batch == a_batch && batch == b_batch && batches <= max_int) {
-      ml_cuda_compute::MatMul(a.device_data(), b.device_data(), y.device_data(), type,
-                              static_cast<int>(m), static_cast<int>(n), static_cast<int>(k),
-                              transpose_b, static_cast<int>(batches));
+      calls.push_back({a.device_data(), b.device_data(), y.device_data(), static_cast<int>(m),
+                       static_cast<int>(batches)});
     } else {
       const auto bytes = rt::ElementSize(a.data_type);
       auto la = Layout(a_batch, batch), lb = Layout(b_batch, batch);
@@ -50,16 +54,32 @@ void TransformerKernel::RunMatMul(rt::RuntimeContext &ctx) {
         }
         return result;
       };
-      for (int64_t i = 0; i < batches; ++i) {
-        const auto *ap = static_cast<const char *>(a.device_data());
-        const auto *bp = static_cast<const char *>(b.device_data());
-        auto *yp = static_cast<char *>(y.device_data()) + i * m * n * bytes;
-        ml_cuda_compute::MatMul(k ? ap + offset(i, la) * m * k * bytes : ap,
-                                k ? bp + offset(i, lb) * k * n * bytes : bp, yp, type,
-                                static_cast<int>(m), static_cast<int>(n), static_cast<int>(k),
-                                transpose_b);
-      }
+      const auto *ap = static_cast<const char *>(a.device_data());
+      const auto *bp = static_cast<const char *>(b.device_data());
+      auto *yp = static_cast<char *>(y.device_data());
+      calls.reserve(batches);
+      for (int64_t i = 0; i < batches; ++i)
+        calls.push_back({k ? ap + offset(i, la) * m * k * bytes : ap,
+                         k ? bp + offset(i, lb) * k * n * bytes : bp, yp + i * m * n * bytes,
+                         static_cast<int>(m), 1});
     }
+    const int ni = static_cast<int>(n), ki = static_cast<int>(k);
+    size_t workspace_bytes = 0;
+    for (const Call &call : calls)
+      workspace_bytes =
+          std::max(workspace_bytes,
+                   ml_cuda_compute::MatMulWorkspaceSize(call.a, call.b, call.y, type, call.m, ni,
+                                                        ki, transpose_b, call.batches));
+    // cuBLASLt allocates nothing: its workspace comes from the context's arena.
+    Tensor workspace;
+    if (workspace_bytes)
+      workspace = Temporary(ctx, DataType::UINT8, Shape{static_cast<int64_t>(workspace_bytes)});
+    for (const Call &call : calls)
+      ml_cuda_compute::MatMul(call.a, call.b, call.y, type, call.m, ni, ki, transpose_b,
+                              call.batches, workspace_bytes ? workspace.device_data() : nullptr,
+                              workspace_bytes);
+    if (workspace_bytes)
+      WaitBeforeReleasingWorkspace(ctx);
   }
   Put(ctx, 0, std::move(y));
 }

@@ -47,6 +47,9 @@ private:
   std::atomic<std::size_t> copy_count_ = 0;
 };
 
+/// Whether temporary allocations are managed by the native CUDA arena on the context's GPU.
+bool UsesNativeCudaArena(const ONNX_LIGHT_NAMESPACE::core::runtime::RuntimeContext &ctx);
+
 /// Copies host tensor ``host`` into a new tensor allocated from ``ctx``'s
 /// ``DeviceArena``. ``ctx`` must target a GPU and own an arena.
 ONNX_LIGHT_NAMESPACE::core::runtime::Tensor

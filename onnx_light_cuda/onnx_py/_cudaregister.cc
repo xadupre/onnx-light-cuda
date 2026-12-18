@@ -6,6 +6,7 @@
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
+#include <nanobind/stl/shared_ptr.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/tuple.h>
 #include <nanobind/stl/vector.h>
@@ -19,6 +20,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -119,6 +121,14 @@ NB_MODULE(_cudaregister, m) {
       },
       nb::arg("context"), nb::arg("enabled"),
       "Enables or disables kernel usage recording on this context (disabled by default).");
+
+  m.def(
+      "make_cuda_arena",
+      [](int device_index) -> std::shared_ptr<rt_ns::DeviceArena> {
+        return std::make_shared<onnx_light_cuda::CudaArena>(sym_ns::MakeGPUDevice(device_index));
+      },
+      nb::arg("device_index") = 0,
+      "Creates a native CUDA arena without Python allocation callbacks.");
 
   m.def(
       "allocate_buffer",

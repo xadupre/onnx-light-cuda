@@ -188,6 +188,7 @@ class _CudaRunner:
         from onnx_light.onnx_py._onnxpykernels import runtime
 
         import onnx_light_cuda as olc
+        from onnx_light_cuda._device import _make_native_cuda_arena
 
         self.olc = olc
         self.names = names
@@ -195,7 +196,7 @@ class _CudaRunner:
         if optimize or last_token_logits:
             proto = olc.optimize_model_for_cuda(proto, last_token_logits=last_token_logits)
         opset = next(o.version for o in proto.opset_import if o.domain in ("", "ai.onnx"))
-        self.arena = olc.CudaArena()
+        self.arena = _make_native_cuda_arena()
         self.context = olc.make_runtime_context(
             opset=opset, arena=self.arena, allow_host_tensors=True
         )
@@ -227,8 +228,11 @@ class _CudaRunner:
         for name, value in feeds.items():
             self.context.put(name, self.olc.to_device(self.context, value, name), "input")
 
-    def run(self, verbose=0, label="onnx-light-cuda"):
+    def dispatch(self):
         self.session.run(self.context)
+
+    def run(self, verbose=0, label="onnx-light-cuda"):
+        self.dispatch()
         if verbose >= 2:
             _progress(
                 verbose,
@@ -245,11 +249,13 @@ class _CudaRunner:
     def outputs(self):
         return (self.olc.to_host(value) for value in self.device_outputs())
 
-    def check_kernels(self):
+    def finish_kernel_check(self):
         names = sorted(set(self.olc.used_kernel_names(self.context)))
         cpu = [name for name in names if not name.startswith("onnx_light_cuda::")]
         if cpu:
             raise AssertionError(f"Unexpected CPU data kernels: {cpu}")
+        self.olc.set_kernel_usage_recording(self.context, False)
+        self.olc.clear_used_kernel_names(self.context)
 
 
 def _prepare_inputs(model, directory, prompt_length, dtype, verbose=0):
@@ -411,7 +417,7 @@ def _measure_backend(
             except Exception as error:
                 return {"unsupported": str(error).strip().splitlines()[0][:140]}
             if backend == "onnx-light-cuda":
-                runner.check_kernels()
+                runner.finish_kernel_check()
             _progress(verbose, f"{label}: comparing logits and KV caches against the reference")
             results[f"{phase}_error"], mismatch = _validate_outputs(
                 runner.outputs(), expected, label, dtype, allow_mismatch
