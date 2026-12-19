@@ -5,6 +5,7 @@
 """Exercise an installed release wheel; runs the kernel only when a GPU is visible."""
 
 import importlib.machinery
+from importlib.metadata import version
 from importlib.util import find_spec
 
 import numpy as np
@@ -12,6 +13,8 @@ from onnx_light.onnx_lib import parser
 from onnx_light.onnx_py._onnxpykernels import runtime
 
 import onnx_light_cuda as olc
+
+assert version("onnx-light-cuda") == olc.__version__
 
 extension = find_spec("onnx_light_cuda.onnx_py._cudaregister")
 assert extension is not None and extension.origin is not None

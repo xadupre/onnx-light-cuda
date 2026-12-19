@@ -24,7 +24,7 @@ Binary elementwise CUDA kernels cover arithmetic (`Add`, `Sub`, `Mul`, `Div`,
 `PRelu`, `SwiGLU` and `GeGLU`. Supported input types depend on the operator;
 string tensors are not supported on the GPU.
 
-Current development version: **0.2.15**. See the [changelog](CHANGELOGS.md).
+Current development version: **0.2.16**. See the [changelog](CHANGELOGS.md).
 
 ## Build from source
 
