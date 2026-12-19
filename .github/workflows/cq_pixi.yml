@@ -74,8 +74,7 @@ jobs:
         with:
           pixi-version: latest
           environments: ${{ matrix.environment }}
-          # Cache restore hashes the lockfile before pixi install can create it.
-          cache: ${{ hashFiles('pixi.lock') != '' }}
+          locked: true
 
       - name: Show pixi info
         run: pixi info

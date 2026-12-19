@@ -50,7 +50,7 @@ sphinx-gallery = "*"
 onnx-light = """
 version=$(python tools_ol_cuda/onnx_light_release.py version) &&
 source_dir="build/onnx-light-$version" &&
-(test -d "$source_dir" || python tools_ol_cuda/onnx_light_release.py clone "$source_dir") &&
+(test -d "$source_dir" || python tools_ol_cuda/onnx_light_release.py clone "$source_dir" --version="$version") &&
 pip install --no-build-isolation -C wheel.py-api=cp312 "$source_dir"
 """
 build = { cmd = "python setup.py build_ext --inplace --cpp-tests --onnx-light-source", depends-on = ["onnx-light"] }

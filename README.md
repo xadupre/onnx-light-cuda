@@ -51,6 +51,12 @@ This option requires a visible CUDA GPU and takes precedence over
 `CMAKE_CUDA_ARCHITECTURES`. For a direct CMake build, set
 `-DONNX_LIGHT_CUDA_NATIVE_ARCHITECTURES=ON` at configuration time.
 
+For Pixi builds, run `pixi install --locked -e dev` to use the committed
+dependencies. After changing `pixi.toml`, run `pixi lock` and commit the updated
+`pixi.lock`. The scheduled update workflow proposes lockfile-only changes
+within the manifest constraints, including CUDA 13.0. The repository's Actions
+settings must allow GitHub Actions to create pull requests.
+
 The CUDA runtime is linked statically. cuBLASLt implements matrix multiplication
 and is linked statically on Linux; on Windows, the cuBLAS DLLs must be on `PATH`.
 cuBLASLt allocates no data buffers: its workspace comes from the context's arena.
