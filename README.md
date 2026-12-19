@@ -88,6 +88,14 @@ CUDA4CPU_SCHEDULE=reverse ctest --test-dir "$PWD/build/cuda4cpu" \
 This build needs neither NVIDIA's toolkit nor onnx-light. The CPU results can
 catch numerical regressions but do not verify GPU-specific rounding or behavior.
 
+## Software bill of materials
+
+The [CycloneDX inventory](sbom.cdx.json) lists the bundled native libraries and
+the external `onnx-light` dependency. Python wheels embed a copy at
+`.dist-info/sboms/sbom.cdx.json` with the wheel's distribution name, full package
+version, and versioned PyPI package URL. The release workflow validates each
+wheel's embedded SBOM against the CycloneDX schema and wheel metadata before upload.
+
 ## Usage
 
 ```python

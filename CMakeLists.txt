@@ -294,6 +294,19 @@ if(ONNX_LIGHT_CUDA_BUILD_PYTHON AND ONNX_LIGHT_CUDA_WITH_ONNX_LIGHT)
         LIBRARY DESTINATION onnx_light_cuda/onnx_py
         RUNTIME DESTINATION onnx_light_cuda/onnx_py)
   endif()
+  if(SKBUILD)
+    set(_wheel_sbom "${CMAKE_CURRENT_BINARY_DIR}/sbom.cdx.json")
+    set(_wheel_sbom_tool "${CMAKE_CURRENT_SOURCE_DIR}/tools_ol_cuda/wheel_sbom.py")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/sbom.cdx.json" "${_wheel_sbom_tool}")
+    execute_process(
+        COMMAND "${Python_EXECUTABLE}" "${_wheel_sbom_tool}" generate
+                "${_wheel_sbom}" "${SKBUILD_PROJECT_VERSION_FULL}"
+                "${ONNX_LIGHT_CUDA_ONNX_LIGHT_VERSION}" "${nanobind_VERSION}"
+                "${CUDAToolkit_VERSION}" "${CMAKE_SYSTEM_NAME}"
+        COMMAND_ERROR_IS_FATAL ANY)
+    install(FILES "${_wheel_sbom}" DESTINATION "${SKBUILD_METADATA_DIR}/sboms")
+  endif()
 endif()
 
 # ---------------------------------------------------------------------------

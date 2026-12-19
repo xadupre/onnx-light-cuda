@@ -1,0 +1,63 @@
+{
+  "$schema": "https://cyclonedx.org/schema/bom-1.7.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.7",
+  "version": 1,
+  "metadata": {
+    "lifecycles": [{"phase": "build"}],
+    "component": {
+      "type": "library",
+      "name": "onnx-light-cuda",
+      "bom-ref": "onnx-light-cuda",
+      "purl": "pkg:pypi/onnx-light-cuda",
+      "components": [
+        {
+          "type": "library",
+          "name": "nanobind",
+          "bom-ref": "nanobind",
+          "purl": "pkg:pypi/nanobind",
+          "licenses": [{"license": {"id": "BSD-3-Clause"}}]
+        },
+        {
+          "type": "library",
+          "name": "cudart",
+          "bom-ref": "cudart",
+          "supplier": {"name": "NVIDIA"},
+          "description": "Statically linked CUDA Runtime"
+        },
+        {
+          "type": "library",
+          "name": "cuBLAS",
+          "bom-ref": "cublas",
+          "supplier": {"name": "NVIDIA"},
+          "description": "Statically linked CUDA Basic Linear Algebra library, including cuBLASLt (Linux wheels)"
+        },
+        {
+          "type": "library",
+          "name": "cuLIBOS",
+          "bom-ref": "culibos",
+          "supplier": {"name": "NVIDIA"},
+          "description": "Static support library linked by cuBLAS (Linux wheels)"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "name": "onnx-light",
+      "bom-ref": "onnx-light",
+      "version": "0.2.15",
+      "purl": "pkg:pypi/onnx-light@0.2.15",
+      "scope": "required",
+      "description": "External Python runtime dependency; not bundled in the wheel"
+    }
+  ],
+  "dependencies": [
+    {"ref": "onnx-light-cuda", "dependsOn": ["nanobind", "cudart", "cublas", "onnx-light"]},
+    {"ref": "nanobind", "dependsOn": []},
+    {"ref": "cudart", "dependsOn": []},
+    {"ref": "cublas", "dependsOn": ["culibos"]},
+    {"ref": "culibos", "dependsOn": []}
+  ]
+}

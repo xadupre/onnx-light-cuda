@@ -86,6 +86,10 @@ jobs:
             -DCMAKE_CUDA_COMPILER_LAUNCHER=/host$SCCACHE_PATH
             -DONNX_LIGHT_CUDA_RELEASE_WHEEL=ON
             -DONNX_LIGHT_CUDA_PYTHON_STABLE_ABI=OFF"
+      - name: Validate wheel SBOMs
+        run: |
+          python -m pip install check-jsonschema==0.40.0
+          python "${GITHUB_WORKSPACE}/tools_ol_cuda/wheel_sbom.py" check wheelhouse/*.whl
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
         with:
