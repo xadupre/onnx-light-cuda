@@ -22,6 +22,13 @@ class TestOnnxLightRelease(unittest.TestCase):
         ]
         self.assertIn(f"onnx-light=={release.ONNX_LIGHT_VERSION}", dependencies)
 
+    def test_getting_started_links_to_pinned_release(self):
+        guide = Path(__file__).resolve().parents[2] / "docs" / "getting_started.rst"
+        self.assertIn(
+            f"https://github.com/xadupre/onnx-light/releases/tag/{release.ONNX_LIGHT_VERSION}>",
+            guide.read_text(encoding="utf-8"),
+        )
+
     def test_version_command(self):
         version = subprocess.check_output(
             [sys.executable, release.__file__, "version"], text=True
