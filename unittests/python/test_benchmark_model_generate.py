@@ -49,6 +49,9 @@ def test_generation_with_last_token_logits(local_model, run_benchmark):
         "3",
         "--optimize-cuda",
         "--last-token-logits",
+        "--cuda-arena-retention-mib",
+        "1",
     )
     assert "last-token logits only" in result.stdout
+    assert "free-block cache limit 1 MiB" in result.stdout
     assert "generated tokens differ" not in result.stdout

@@ -131,6 +131,7 @@ def _measure_backend(
     has_position_ids,
     optimize_cuda=False,
     last_token_logits=False,
+    cuda_arena_retention_mib=0,
 ):
     _log(verbose, f"{backend}: initializing session and loading weights", level=2)
     names = ["logits", *(present for present, _, _ in cache.values())]
@@ -145,7 +146,12 @@ def _measure_backend(
         read_logits = OrtValue.numpy
     else:
         runner = _CudaRunner(
-            model, {}, names, optimize=optimize_cuda, last_token_logits=last_token_logits
+            model,
+            {},
+            names,
+            optimize=optimize_cuda,
+            last_token_logits=last_token_logits,
+            retention_cap=cuda_arena_retention_mib * 2**20,
         )
         read_logits = runner.olc.to_host
 
@@ -191,6 +197,12 @@ def main(argv=None):
         action="store_true",
         help="Compute only the last token's logits on CUDA (requires --optimize-cuda)",
     )
+    parser.add_argument(
+        "--cuda-arena-retention-mib",
+        type=int,
+        default=0,
+        help="Free-block cache limit in MiB for onnx-light-cuda (default: 0)",
+    )
     args = parser.parse_args(argv)
     if min(args.prompt_length, args.repeat) <= 0:
         parser.error("prompt length and repeat must be positive")
@@ -200,6 +212,8 @@ def main(argv=None):
         parser.error("--warmup must be nonnegative")
     if args.last_token_logits and not args.optimize_cuda:
         parser.error("--last-token-logits requires --optimize-cuda")
+    if args.cuda_arena_retention_mib < 0:
+        parser.error("--cuda-arena-retention-mib must be nonnegative")
 
     model = args.model.resolve(strict=True)
     _log(args.verbose, f"Reading model {model}")
@@ -223,6 +237,7 @@ def main(argv=None):
             has_position_ids,
             args.optimize_cuda,
             args.last_token_logits,
+            args.cuda_arena_retention_mib,
         )
     print(
         f"Batch 1, {args.prompt_length} prompt tokens, {args.new_tokens} greedy tokens, CUDA, "
@@ -233,6 +248,8 @@ def main(argv=None):
         print("onnx-light-cuda: CUDA graph optimizations enabled.")
     if args.last_token_logits:
         print("onnx-light-cuda: last-token logits only; ONNX Runtime computes all logits.")
+    if args.cuda_arena_retention_mib:
+        print(f"onnx-light-cuda: free-block cache limit {args.cuda_arena_retention_mib} MiB.")
     print(f"{'Backend':<16} {'Prefill (ms)':>12} {'Decode (ms)':>12}")
     for backend, (_, prefill, decode) in timings.items():
         print(f"{backend:<16} {prefill:12.3f} {decode:12.3f}")

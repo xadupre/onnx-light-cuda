@@ -183,7 +183,9 @@ class _OrtRunner:
 class _CudaRunner:
     """Runs onnx-light-cuda with every data tensor on the GPU."""
 
-    def __init__(self, model, feeds, names, *, optimize=False, last_token_logits=False):
+    def __init__(
+        self, model, feeds, names, *, optimize=False, last_token_logits=False, retention_cap=0
+    ):
         from onnx_light import onnx_lib
         from onnx_light.onnx_py._onnxpykernels import runtime
 
@@ -197,7 +199,9 @@ class _CudaRunner:
         if optimize or last_token_logits:
             proto = olc.optimize_model_for_cuda(proto, last_token_logits=last_token_logits)
         opset = next(o.version for o in proto.opset_import if o.domain in ("", "ai.onnx"))
-        self.context = olc.make_runtime_context(opset=opset, allow_host_tensors=True)
+        self.context = olc.make_runtime_context(
+            opset=opset, allow_host_tensors=True, retention_cap=retention_cap
+        )
         self.context.release_intermediates = True
         olc.set_kernel_usage_recording(self.context, True)
         gather_indices = {

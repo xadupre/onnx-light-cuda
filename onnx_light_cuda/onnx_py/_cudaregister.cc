@@ -125,22 +125,23 @@ NB_MODULE(_cudaregister, m) {
 
   m.def(
       "make_native_runtime_context",
-      [](int device_index, std::int64_t opset, bool allow_host_tensors, bool register_kernels) {
+      [](int device_index, std::int64_t opset, bool allow_host_tensors, bool register_kernels,
+         std::size_t retention_cap) {
         // onnx-light's Python RuntimeContext only accepts Python arenas, so the
         // context owning a native CudaArena is created here.
         const sym_ns::Device device = sym_ns::MakeGPUDevice(device_index);
         auto context = std::make_unique<rt_ns::RuntimeContext>(
             rt_ns::KernelContext(rt_ns::DefaultOpset(opset)),
-            rt_ns::RuntimeContextOptions{.device = device,
-                                         .device_arena =
-                                             std::make_shared<onnx_light_cuda::CudaArena>(device),
-                                         .allow_host_tensors = allow_host_tensors});
+            rt_ns::RuntimeContextOptions{
+                .device = device,
+                .device_arena = std::make_shared<onnx_light_cuda::CudaArena>(device, retention_cap),
+                .allow_host_tensors = allow_host_tensors});
         if (register_kernels)
           onnx_light_cuda::RegisterAllKernelsForSession(*context, true);
         return context.release();
       },
       nb::arg("device_index"), nb::arg("opset"), nb::arg("allow_host_tensors"),
-      nb::arg("register_kernels"), nb::rv_policy::take_ownership,
+      nb::arg("register_kernels"), nb::arg("retention_cap") = 0, nb::rv_policy::take_ownership,
       "Creates a GPU RuntimeContext owning a native CudaArena, which allocates "
       "without Python callbacks.");
 
