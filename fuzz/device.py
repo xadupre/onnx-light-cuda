@@ -307,6 +307,7 @@ def main():
     for initial_seed in seeds:
         for seed in range(initial_seed, initial_seed + args.rounds):
             for domain, op in kernels:
+                print(f"CUDA fuzz case: domain={domain}, op={op}, seed={seed}", flush=True)
                 try:
                     compare(domain, op, seed)
                 except Exception as exc:

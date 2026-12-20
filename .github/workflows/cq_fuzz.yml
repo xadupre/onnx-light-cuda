@@ -44,5 +44,10 @@ jobs:
             -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \
             -I. -Iml_cuda_compute/include \
             fuzz/host_shapes.cc -o build/fuzz/host_shapes
+          clang++ -std=c++20 -O1 -g -fno-omit-frame-pointer \
+            -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -I. -Iml_cuda_compute/include \
+            fuzz/host_shapes_test.cc -o build/fuzz/host_shapes_test
+          build/fuzz/host_shapes_test
           build/fuzz/host_shapes -seed=57 -runs=10000 -max_len=128 -timeout=5 \
             -artifact_prefix=build/fuzz/ build/fuzz/corpus fuzz/host_seeds

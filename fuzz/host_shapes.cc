@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "ml_cuda_compute/src/launch_geometry.h"
+#include "ml_cuda_compute/src/offset.h"
 #include "onnx_light_cuda/kernels/transformer/shape_validation.h"
 
 #include <algorithm>
@@ -39,6 +40,10 @@ public:
     bytes_ = bytes_.subspan(1);
     return value;
   }
+  uint8_t Selector() {
+    const auto b = Byte();
+    return b >= '0' && b <= '9' ? b - '0' : b;
+  }
   int64_t Dim() {
     const auto b = Byte();
     if (b >= '0' && b <= '9')
@@ -71,7 +76,7 @@ public:
     }
   }
   Shape Dims() {
-    Shape result(Byte() % (kMaxLayoutRank + 2));
+    Shape result(Selector() % (kMaxLayoutRank + 2));
     for (auto &dim : result)
       dim = Dim();
     return result;
@@ -117,9 +122,11 @@ void CheckBuffer(const Shape &shape, size_t width) {
            [&] { Check(host::AddressableBytes(static_cast<size_t>(bytes)) == bytes); });
 }
 
-void CheckGrids(uint64_t n, uint64_t x, uint64_t y) {
-  const Wide blocks = (Wide(n) + 255) / 256;
-  Check(grid::Blocks(n) == std::min<Wide>(4096, blocks));
+void CheckGrids(int64_t n, uint64_t x, uint64_t y) {
+  const auto unsigned_n = static_cast<uint64_t>(n);
+  const Wide blocks = (Wide(unsigned_n) + 255) / 256;
+  Check(grid::Blocks(unsigned_n) == std::min<Wide>(4096, blocks));
+  Expect(n >= 0, [&] { Check(grid::Blocks(n) == std::min<Wide>(4096, blocks)); });
   const Wide gx = (Wide(x) + 31) / 32, gy = (Wide(y) + 31) / 32;
   const auto tile = grid::TiledTransposeGrid(x, y);
   if (gx && gy && gx <= 2147483647 && gy <= 65535)
@@ -135,20 +142,20 @@ void CheckLayout(const Shape &source, const Shape &dest, const ml_cuda_compute::
   const int64_t n = *CountReference(dest);
   if (!n)
     return;
-  int64_t flat = sample % static_cast<uint64_t>(n);
+  const int64_t index = sample % static_cast<uint64_t>(n);
+  int64_t flat = index;
   Shape coords(source.size(), 0);
-  Wide offset = 0;
   for (size_t d = dest.size(); d-- > 0;) {
     const int64_t coord = flat % dest[d];
     flat /= dest[d];
-    offset += Wide(coord) * l.strides[d];
     if (axes[d] >= 0 && source[axes[d]] != 1)
       coords[axes[d]] = coord;
   }
   Wide reference = 0;
   for (size_t d = 0; d < source.size(); ++d)
     reference = reference * source[d] + coords[d];
-  Check(offset == reference && offset >= 0 && offset < *CountReference(source));
+  Check(reference >= 0 && reference < *CountReference(source));
+  Check(grid::Offset(index, l) == reference);
 }
 
 void CheckBroadcast(const Shape &a, const Shape &b, uint64_t sample) {
@@ -225,18 +232,17 @@ void CheckRange(int64_t start, int64_t limit, int64_t delta) {
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
   Input in({data, size});
-  switch (in.Byte() % 5) {
+  switch (in.Selector() % 5) {
   case 0: {
     const auto shape = in.Dims();
     constexpr std::array<size_t, 6> widths{1, 2, 4, 8, 16, 0};
-    CheckBuffer(shape, widths[in.Byte() % widths.size()]);
+    CheckBuffer(shape, widths[in.Selector() % widths.size()]);
     const auto axis = in.Dim();
     const auto rank = static_cast<int64_t>(shape.size());
     Expect(axis >= -rank && axis < rank,
            [&] { Check(host::Axis(axis, shape.size()) == (axis < 0 ? axis + rank : axis)); });
-    const auto n = static_cast<uint64_t>(in.Dim()), x = static_cast<uint64_t>(in.Dim()),
-               y = static_cast<uint64_t>(in.Dim());
-    CheckGrids(n, x, y);
+    const auto n = in.Dim(), x = in.Dim(), y = in.Dim();
+    CheckGrids(n, static_cast<uint64_t>(x), static_cast<uint64_t>(y));
     break;
   }
   case 1: {

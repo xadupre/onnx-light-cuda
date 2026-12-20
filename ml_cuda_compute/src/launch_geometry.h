@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <stdexcept>
+#include <type_traits>
 
 namespace ml_cuda_compute::kernel_detail {
 
@@ -18,6 +20,13 @@ constexpr uint64_t CeilDiv(uint64_t n, unsigned divisor) {
 
 constexpr int Blocks(uint64_t n) {
   return static_cast<int>(std::min<uint64_t>(CeilDiv(n, kThreads), kMaxBlocks));
+}
+
+template <typename T, std::enable_if_t<std::is_integral_v<T> && std::is_signed_v<T>, int> = 0>
+constexpr int Blocks(T n) {
+  if (n < 0)
+    throw std::invalid_argument("negative CUDA launch count.");
+  return Blocks(static_cast<uint64_t>(n));
 }
 
 struct TransposeGrid {
