@@ -24,6 +24,12 @@ Binary elementwise CUDA kernels cover arithmetic (`Add`, `Sub`, `Mul`, `Div`,
 `PRelu`, `SwiGLU` and `GeGLU`. Supported input types depend on the operator;
 string tensors are not supported on the GPU.
 
+`com.microsoft::MatMulNBits` (opset 1) supports symmetric 2-, 4- and 8-bit
+weights in blocks of 32 for prefill and decode. Packed UINT8 weights and their
+scales stay on the GPU. Activations and scales use the same type (FLOAT16,
+FLOAT32 or BFLOAT16); accumulation uses FLOAT32. Explicit zero points, group
+indices, bias and nondefault accuracy levels are not supported.
+
 Current development version: **0.2.16**. See the [changelog](CHANGELOGS.md).
 
 ## Build from source

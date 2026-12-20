@@ -186,6 +186,8 @@ public:
       RunTranspose(ctx);
     else if (op == "MatMul" || op == "MatMulTransposedB")
       RunMatMul(ctx);
+    else if (op == "MatMulNBits")
+      RunMatMulNBits(ctx);
     else if (op == "Sigmoid")
       RunSigmoid(ctx);
     else if (op == "RMSNormalization" || op == "SkipSimplifiedLayerNormalization")
@@ -242,6 +244,7 @@ private:
   void RunExpand(rt::RuntimeContext &ctx);
   void RunTranspose(rt::RuntimeContext &ctx);
   void RunMatMul(rt::RuntimeContext &ctx);
+  void RunMatMulNBits(rt::RuntimeContext &ctx);
   void RunSigmoid(rt::RuntimeContext &ctx);
   void RunRMS(rt::RuntimeContext &ctx);
   void RunRotary(rt::RuntimeContext &ctx);
