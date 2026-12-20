@@ -106,11 +106,15 @@ class TestTransformer(unittest.TestCase):
 
     def test_matmul_nbits_symmetric_blocks(self):
         rng = np.random.default_rng(42)
-        n = 5
         for dtype in DTYPES:
             for bits in (2, 4, 8):
-                for shape in ((2, 1, 32), (2, 3, 35), (2, 0, 35)):
-                    with self.subTest(dtype=dtype, bits=bits, shape=shape):
+                for n, shape in (
+                    (5, (2, 1, 32)),
+                    (5, (2, 3, 35)),
+                    (5, (2, 0, 35)),
+                    (32000, (2, 1, 35)),
+                ):
+                    with self.subTest(dtype=dtype, bits=bits, n=n, shape=shape):
                         k = shape[-1]
                         blocks = (k + 31) // 32
                         a = rng.normal(size=shape).astype(dtype)
