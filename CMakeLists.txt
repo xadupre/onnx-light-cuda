@@ -367,6 +367,17 @@ if(ONNX_LIGHT_CUDA_BUILD_TESTS)
   FetchContent_MakeAvailable(googletest)
   include(GoogleTest)
 
+  # Precompiled headers speed up cold builds but are not cacheable by sccache/ccache,
+  # so they are off by default when a compiler launcher is configured.
+  if(DEFINED ONNX_LIGHT_CUDA_USE_PCH)
+    set(_onnx_light_cuda_use_pch ${ONNX_LIGHT_CUDA_USE_PCH})
+  elseif(CMAKE_CXX_COMPILER_LAUNCHER MATCHES "sccache|ccache")
+    set(_onnx_light_cuda_use_pch OFF)
+  else()
+    set(_onnx_light_cuda_use_pch ON)
+  endif()
+  message(STATUS "onnx-light-cuda: test precompiled headers: ${_onnx_light_cuda_use_pch}")
+
   # One executable per library: all test files of a library are linked together.
   function(onnx_light_cuda_add_test _name _sources _link_lib)
     add_executable(${_name} ${_sources})
@@ -375,6 +386,11 @@ if(ONNX_LIGHT_CUDA_BUILD_TESTS)
     if("lib_onnx_light_cuda_kernels" IN_LIST _link_lib AND ONNX_LIGHT_CUDA_ONNX_LIGHT_PY_LIBDIR)
       set_target_properties(${_name} PROPERTIES
           BUILD_RPATH "${ONNX_LIGHT_CUDA_ONNX_LIGHT_PY_LIBDIR}")
+    endif()
+    if(_onnx_light_cuda_use_pch)
+      # Standard and GoogleTest headers only: project headers would force full rebuilds.
+      target_precompile_headers(${_name} PRIVATE
+          <gtest/gtest.h> <cstddef> <cstdint> <stdexcept> <string> <vector>)
     endif()
     gtest_discover_tests(${_name} DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT 60)
   endfunction()
