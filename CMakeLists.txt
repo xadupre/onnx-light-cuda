@@ -367,9 +367,9 @@ if(ONNX_LIGHT_CUDA_BUILD_TESTS)
   FetchContent_MakeAvailable(googletest)
   include(GoogleTest)
 
-  function(onnx_light_cuda_add_test _src _link_lib)
-    get_filename_component(_name "${_src}" NAME_WE)
-    add_executable(${_name} "${_src}")
+  # One executable per library: all test files of a library are linked together.
+  function(onnx_light_cuda_add_test _name _sources _link_lib)
+    add_executable(${_name} ${_sources})
     target_link_libraries(${_name} PRIVATE ${_link_lib} GTest::gtest_main)
     target_include_directories(${_name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     if("lib_onnx_light_cuda_kernels" IN_LIST _link_lib AND ONNX_LIGHT_CUDA_ONNX_LIGHT_PY_LIBDIR)
@@ -381,9 +381,7 @@ if(ONNX_LIGHT_CUDA_BUILD_TESTS)
 
   file(GLOB _ml_cuda_compute_test_sources CONFIGURE_DEPENDS
       "${CMAKE_CURRENT_SOURCE_DIR}/ml_cuda_compute/tests/*/test_*.cc")
-  foreach(_test_src IN LISTS _ml_cuda_compute_test_sources)
-    onnx_light_cuda_add_test("${_test_src}" ml_cuda_compute)
-  endforeach()
+  onnx_light_cuda_add_test(test_ml_cuda_compute "${_ml_cuda_compute_test_sources}" ml_cuda_compute)
 
   if(ONNX_LIGHT_CUDA_WITH_ONNX_LIGHT)
     set(_onnx_light_cuda_test_libraries lib_onnx_light_cuda_kernels)
@@ -393,8 +391,7 @@ if(ONNX_LIGHT_CUDA_BUILD_TESTS)
     endif()
     file(GLOB _onnx_light_cuda_test_sources CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/unittests/cc/onnx_light_cuda/*/test_*.cc")
-    foreach(_test_src IN LISTS _onnx_light_cuda_test_sources)
-      onnx_light_cuda_add_test("${_test_src}" "${_onnx_light_cuda_test_libraries}")
-    endforeach()
+    onnx_light_cuda_add_test(test_onnx_light_cuda "${_onnx_light_cuda_test_sources}"
+        "${_onnx_light_cuda_test_libraries}")
   endif()
 endif()
