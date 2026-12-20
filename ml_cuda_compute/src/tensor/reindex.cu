@@ -79,7 +79,7 @@ void Reindex(const void *x, void *y, std::size_t bytes, int64_t count, Broadcast
       !base && layout.rank == 2 && layout.strides[0] == 1 && layout.strides[1] == layout.dims[0]
           ? TiledTransposeGrid(layout.dims[0], layout.dims[1])
           : TransposeGrid{};
-  if (grid.x && (bytes == 1 || bytes == 2 || bytes == 4 || bytes == 8)) {
+  if (count > 0 && grid.x && (bytes == 1 || bytes == 2 || bytes == 4 || bytes == 8)) {
     dim3 threads(32, 8);
     dim3 blocks(grid.x, grid.y);
     if (bytes == 2) {
