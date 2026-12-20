@@ -4,6 +4,7 @@
 
 #pragma once
 #include "cuda_check.h"
+#include "launch_geometry.h"
 #include "ml_cuda_compute/types.h"
 #include <algorithm>
 #include <cuda_bf16.h>
@@ -11,9 +12,6 @@
 #include <cuda_runtime.h>
 namespace ml_cuda_compute {
 namespace kernel_detail {
-constexpr int kThreads = 256;
-inline int Blocks(int64_t n) { return static_cast<int>(std::min<int64_t>((n + 255) / 256, 4096)); }
-
 __device__ inline int64_t Offset(int64_t i, const BroadcastLayout &layout) {
   int64_t offset = 0;
   for (int d = layout.rank - 1; d >= 0; --d) {

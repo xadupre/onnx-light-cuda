@@ -94,6 +94,12 @@ CUDA4CPU_SCHEDULE=reverse ctest --test-dir "$PWD/build/cuda4cpu" \
 This build needs neither NVIDIA's toolkit nor onnx-light. The CPU results can
 catch numerical regressions but do not verify GPU-specific rounding or behavior.
 
+### Fuzzing
+
+Core CI runs a GPU-free Clang libFuzzer smoke test with ASan and UBSan.
+The [fuzzing guide](fuzz/README.md) lists the covered kernels and shows how to
+run the host and CUDA/CPU differential harnesses locally or on a GPU runner.
+
 ## Software bill of materials
 
 The [CycloneDX inventory](sbom.cdx.json) lists the bundled native libraries and

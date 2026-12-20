@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #pragma once
+#include "onnx_light_cuda/kernels/transformer/shape_validation.h"
 #include "onnx_light_cuda/kernels/transformer/transformer_kernels.h"
 
 #include "ml_cuda_compute/runtime.h"
@@ -32,49 +33,14 @@ using rt::Shape;
 using rt::Tensor;
 namespace transformer {
 
-inline void Require(bool condition, std::string_view message) {
-  if (!condition)
-    throw std::invalid_argument("onnx_light_cuda: " + std::string(message));
-}
-
-inline int64_t Axis(int64_t axis, size_t rank) {
-  if (axis < 0)
-    axis += static_cast<int64_t>(rank);
-  Require(axis >= 0 && axis < static_cast<int64_t>(rank), "axis out of range.");
-  return axis;
-}
-
-inline int64_t Count(const Shape &shape) { return shape.product(0, shape.size(), "CUDA kernel"); }
-
-inline Shape Broadcast(const Shape &a, const Shape &b) {
-  Shape out;
-  out.assign(std::max(a.size(), b.size()), 1);
-  for (size_t i = 0; i < out.size(); ++i) {
-    int64_t da = i + a.size() < out.size() ? 1 : a[i + a.size() - out.size()];
-    int64_t db = i + b.size() < out.size() ? 1 : b[i + b.size() - out.size()];
-    Require(da >= 0 && db >= 0 && (da == db || da == 1 || db == 1),
-            "incompatible broadcast dimensions.");
-    out[i] = da == 1 ? db : da;
-  }
-  Count(out);
-  return out;
-}
+inline int64_t Count(const Shape &shape) { return Count(Dims(shape)); }
 
 inline ml_cuda_compute::BroadcastLayout Layout(const Shape &input, const Shape &output) {
-  Require(input.size() <= output.size(), "invalid broadcast rank.");
-  ml_cuda_compute::BroadcastLayout result;
-  result.rank = static_cast<int>(output.size());
-  int64_t stride = 1;
-  for (size_t d = output.size(); d-- > 0;) {
-    result.dims[d] = output[d];
-    if (d + input.size() >= output.size()) {
-      int64_t value = input[d + input.size() - output.size()];
-      Require(value == 1 || value == output[d], "invalid broadcast shape.");
-      result.strides[d] = value == 1 ? 0 : stride;
-      stride *= value;
-    }
-  }
-  return result;
+  return Layout(Dims(input), Dims(output));
+}
+
+inline size_t TensorBytes(int32_t type, const Shape &shape) {
+  return AddressableBytes(rt::PackedByteSize(type, Count(shape)));
 }
 
 /// Checks that a tensor's buffer is CUDA memory on its device, unless a native
@@ -118,7 +84,7 @@ inline const Tensor &DeviceInput(const NodeProto &node, const rt::RuntimeContext
   if (!x.is_device_resident() || x.device() != ctx.device())
     throw std::invalid_argument("onnx_light_cuda: " + node.op_type() + " input " +
                                 std::to_string(index) + " must reside on the context's GPU.");
-  if (x.size_bytes() != rt::PackedByteSize(x.data_type, Count(x.shape)))
+  if (x.size_bytes() != TensorBytes(x.data_type, x.shape))
     throw std::invalid_argument("onnx_light_cuda: " + node.op_type() +
                                 " input buffer does not match its shape and data type.");
   RequireCudaMemory(x);
@@ -126,13 +92,13 @@ inline const Tensor &DeviceInput(const NodeProto &node, const rt::RuntimeContext
 }
 
 inline Tensor Output(rt::RuntimeContext &ctx, int slot, int32_t type, const Shape &shape) {
-  Tensor tensor = ctx.MakeOutputTensor(slot, type, shape, rt::PackedByteSize(type, Count(shape)));
+  Tensor tensor = ctx.MakeOutputTensor(slot, type, shape, TensorBytes(type, shape));
   RequireCudaMemory(tensor);
   return tensor;
 }
 
 inline Tensor Temporary(rt::RuntimeContext &ctx, int32_t type, const Shape &shape) {
-  Tensor tensor = ctx.MakeTemporaryTensor(type, shape, rt::PackedByteSize(type, Count(shape)));
+  Tensor tensor = ctx.MakeTemporaryTensor(type, shape, TensorBytes(type, shape));
   RequireCudaMemory(tensor);
   return tensor;
 }

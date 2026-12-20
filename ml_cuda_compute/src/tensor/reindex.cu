@@ -75,12 +75,13 @@ void Reindex(const void *x, void *y, std::size_t bytes, int64_t count, Broadcast
              int64_t base) {
   if (!count)
     return;
-  if (!base && layout.rank == 2 && layout.strides[0] == 1 && layout.strides[1] == layout.dims[0] &&
-      layout.dims[1] <= int64_t(65535) * 32 &&
-      (bytes == 1 || bytes == 2 || bytes == 4 || bytes == 8)) {
+  const auto grid =
+      !base && layout.rank == 2 && layout.strides[0] == 1 && layout.strides[1] == layout.dims[0]
+          ? TiledTransposeGrid(layout.dims[0], layout.dims[1])
+          : TransposeGrid{};
+  if (grid.x && (bytes == 1 || bytes == 2 || bytes == 4 || bytes == 8)) {
     dim3 threads(32, 8);
-    dim3 blocks(static_cast<unsigned>((layout.dims[0] + 31) / 32),
-                static_cast<unsigned>((layout.dims[1] + 31) / 32));
+    dim3 blocks(grid.x, grid.y);
     if (bytes == 2) {
       Transpose2DKernel<<<blocks, threads>>>(static_cast<const uint16_t *>(x),
                                              static_cast<uint16_t *>(y), layout.dims[1],
