@@ -104,6 +104,65 @@ class TestTransformer(unittest.TestCase):
                 )
                 self.close(y, a.astype(np.float32) @ b.astype(np.float32).T, dtype)
 
+    def test_matmul_nbits_symmetric_blocks(self):
+        rng = np.random.default_rng(42)
+        n = 5
+        for dtype in DTYPES:
+            for bits in (2, 4, 8):
+                for shape in ((2, 1, 32), (2, 3, 35), (2, 0, 35)):
+                    with self.subTest(dtype=dtype, bits=bits, shape=shape):
+                        k = shape[-1]
+                        blocks = (k + 31) // 32
+                        a = rng.normal(size=shape).astype(dtype)
+                        codes = rng.integers(0, 1 << bits, (n, blocks, 32), dtype=np.uint8)
+                        per_byte = 8 // bits
+                        shifts = np.arange(per_byte, dtype=np.uint8) * bits
+                        b = np.bitwise_or.reduce(
+                            codes.reshape(n, blocks, -1, per_byte) << shifts, axis=-1
+                        )
+                        zero = 1 << (bits - 1)
+                        scales = (rng.uniform(0.125, 1, (n, blocks)) / zero).astype(dtype)
+                        signed = codes.astype(np.float64) - zero
+                        dense = signed * scales.astype(np.float64)[..., None]
+                        dense = dense.reshape(n, -1)[:, :k]
+                        (y,) = self.run_op(
+                            "MatMulNBits",
+                            {"a": a, "b": b, "scales": scales.ravel()},
+                            domain="com.microsoft",
+                            K=k,
+                            N=n,
+                            bits=bits,
+                            block_size=32,
+                        )
+                        expected = (a.astype(np.float64) @ dense.T).astype(dtype)
+                        self.close(y, expected, dtype)
+
+    def test_matmul_nbits_rejects_unsupported_inputs(self):
+        feeds = {
+            "a": np.ones((1, 33), dtype=np.float16),
+            "b": np.zeros((2, 2, 16), dtype=np.uint8),
+            "scales": np.ones(4, dtype=np.float16),
+        }
+        attrs = {"K": 33, "N": 2, "bits": 4, "block_size": 32}
+        cases = (
+            (feeds, {"bits": 3}, "requires bits=2, 4 or 8"),
+            (feeds, {"block_size": 16}, "requires block_size=32"),
+            ({**feeds, "b": feeds["b"][:, :1]}, {}, "B must be UINT8 with shape"),
+            (
+                {**feeds, "scales": feeds["scales"][:-1]},
+                {},
+                "scales must have A's type and shape",
+            ),
+            (
+                {**feeds, "zero_points": np.zeros(2, dtype=np.uint8)},
+                {},
+                "does not support zero_points",
+            ),
+        )
+        for inputs, overrides, error in cases:
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                self.run_op("MatMulNBits", inputs, domain="com.microsoft", **(attrs | overrides))
+
     def test_attention_matmul_batches_and_broadcasting(self):
         rng = np.random.default_rng(42)
         a = rng.normal(size=(2, 3, 5, 7)).astype(np.float32)

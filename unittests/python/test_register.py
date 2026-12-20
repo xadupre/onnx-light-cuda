@@ -73,6 +73,7 @@ class TestRegister(ExtTestCase):
                 "Less",
                 "LessOrEqual",
                 "MatMul",
+                "MatMulNBits",
                 "MatMulTransposedB",
                 "Mod",
                 "Mul",

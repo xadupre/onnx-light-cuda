@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- CUDA `com.microsoft::MatMulNBits` for symmetric 2-, 4- and 8-bit block-32
+  weights with FLOAT16, FLOAT32 or BFLOAT16 activations and FP32 accumulation.
 - `MatMul` runs on cuBLASLt with a workspace allocated from the context's arena,
   so cuBLAS no longer reserves device memory outside the arena.
 - FP16 `RotaryEmbedding` fast path for full 128-wide heads, and lower per-node

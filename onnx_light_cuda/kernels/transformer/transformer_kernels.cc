@@ -16,6 +16,7 @@ void RegisterTransformerKernels(sym::Device device) {
                            "Gather",
                            "HalfRotaryEmbedding",
                            "MatMul",
+                           "MatMulNBits",
                            "Neg",
                            "Range",
                            "ReduceMean",
@@ -38,6 +39,10 @@ void RegisterTransformerKernels(sym::Device device) {
     info.device = device;
     info.kernel_name = "onnx_light_cuda::" + std::string(name);
     info.types = {DataType::FLOAT, DataType::FLOAT16, DataType::BFLOAT16};
+    if (info.op_type == "MatMulNBits") {
+      info.domain = "com.microsoft";
+      info.since_version = 1;
+    }
     if (info.op_type == "Cast")
       info.types.push_back(DataType::INT64);
     if (info.op_type == "Range") {
