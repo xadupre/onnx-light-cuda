@@ -259,6 +259,11 @@ Only `ml_cuda_compute/tests/` is built when
 `ONNX_LIGHT_CUDA_BUILD_TESTS=ON` and `ONNX_LIGHT_CUDA_WITH_ONNX_LIGHT=OFF`.
 Enabling `ONNX_LIGHT_CUDA_WITH_ONNX_LIGHT` also builds `unittests/cc/onnx_light_cuda/`.
 
+The C++ tests are linked into two executables, `test_ml_cuda_compute` and
+`test_onnx_light_cuda`. They use precompiled headers unless a `sccache` or
+`ccache` compiler launcher is configured; set `ONNX_LIGHT_CUDA_USE_PCH` to
+force either behaviour.
+
 ## Documentation
 
 The documentation workflow uses cuda4cpu to run the CUDA gallery examples
