@@ -53,6 +53,22 @@ class TestDeviceHelpers(ExtTestCase):
         with self.assertRaises(ValueError):
             olc.to_device(context, np.array([-1.0], dtype=np.float32))
 
+    def test_native_arena_retains_small_blocks_for_reuse(self):
+        if olc.device_count() == 0:
+            self.skipTest("No CUDA device available")
+        values = np.array([7, -3], dtype=np.float32)
+        context = olc.make_runtime_context(register=False, retention_cap=values.nbytes)
+        temporary = olc.to_device(context, np.zeros(2 * values.size, dtype=values.dtype))
+        del temporary
+        self.assertEqual(_arena_statistics(context)["reserved_size"], 0)
+
+        temporary = olc.to_device(context, values)
+        del temporary
+        self.assertEqual(_arena_statistics(context)["reserved_size"], values.nbytes)
+        small = olc.to_device(context, values[::-1])
+        self.assertEqual(_arena_statistics(context)["reserved_size"], values.nbytes)
+        self.assertEqualArray(values[::-1], olc.to_host(small))
+
     def test_to_host_requires_device_tensor(self):
         x = np.array([-1.0], dtype=np.float32)
         tensor = runtime.tensor_from_numpy("x", 1, [1], x.view(np.uint8), copy=True)

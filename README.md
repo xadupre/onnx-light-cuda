@@ -217,8 +217,10 @@ timed passes. With `--warmup 0`, the forward benchmark still performs one
 untimed validation run; generation checks the first timed run instead.
 Ctrl+C stops the active benchmark worker.
 The CUDA runner releases intermediates at their last use and disables arena
-block retention. This prevents oversized cached blocks from inflating physical
-GPU memory use far beyond the live tensor sizes during long prefills.
+block retention by default. To reuse small buffers and reduce allocation calls
+in generation, try `--cuda-arena-retention-mib 1`. This caps the native arena's
+free list, not its total memory use. For your own native context, pass
+`retention_cap` in bytes to `make_runtime_context()`.
 Arena statistics include `MatMul` workspaces but exclude memory cached by
 CUDA's memory pool and loaded kernel code.
 
