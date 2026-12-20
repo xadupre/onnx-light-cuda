@@ -1,0 +1,48 @@
+name: acq - fuzz
+
+on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "fuzz/**"
+      - "ml_cuda_compute/include/**"
+      - "ml_cuda_compute/src/**"
+      - "onnx_light_cuda/kernels/**"
+      - ".github/workflows/cq_fuzz.yml"
+  push:
+    branches: ["main"]
+    paths:
+      - "fuzz/**"
+      - "ml_cuda_compute/include/**"
+      - "ml_cuda_compute/src/**"
+      - "onnx_light_cuda/kernels/**"
+      - ".github/workflows/cq_fuzz.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz_host_shapes:
+    name: Host shape fuzz smoke (ASan + UBSan)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build and run the host fuzzer
+        run: |
+          mkdir -p build/fuzz/corpus
+          clang++ -std=c++20 -O1 -g -fno-omit-frame-pointer \
+            -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \
+            -I. -Iml_cuda_compute/include \
+            fuzz/host_shapes.cc -o build/fuzz/host_shapes
+          build/fuzz/host_shapes -seed=57 -runs=10000 -max_len=128 -timeout=5 \
+            -artifact_prefix=build/fuzz/ build/fuzz/corpus fuzz/host_seeds
