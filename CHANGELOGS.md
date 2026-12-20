@@ -57,7 +57,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
-- Require onnx-light 0.2.15.
+- Require onnx-light 0.2.16.
 - Use CUDA memory pools by default in `CudaArena` where supported, falling back
   to `cudaMalloc` otherwise.
 - Speed up FP16 attention with tiled Tensor Core prefill and split-K decoding

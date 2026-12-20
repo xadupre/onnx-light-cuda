@@ -12,7 +12,7 @@ license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "numpy>=2.1",
-    "onnx-light==0.2.15",
+    "onnx-light==0.2.16",
 ]
 
 [project.optional-dependencies]
