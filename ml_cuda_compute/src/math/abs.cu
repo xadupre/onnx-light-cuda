@@ -6,19 +6,15 @@
 #include "ml_cuda_compute/math/abs_op.h"
 
 #include "cuda_check.h"
+#include "launch_geometry.h"
 
 #include <cuda_runtime.h>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 
 namespace ml_cuda_compute {
 namespace {
-
-constexpr unsigned int kThreadsPerBlock = 256;
-// Grid-stride loops cover larger inputs; this bounds the launch size.
-constexpr std::size_t kMaxBlocks = 4096;
 
 template <typename T> __global__ void AbsKernel(const T *x, T *y, std::size_t n) {
   const std::size_t stride = static_cast<std::size_t>(blockDim.x) * gridDim.x;
@@ -32,9 +28,9 @@ template <typename T> void Launch(const T *x, T *y, std::size_t n, Stream stream
   if (n == 0) {
     return;
   }
-  const std::size_t blocks = std::min((n + kThreadsPerBlock - 1) / kThreadsPerBlock, kMaxBlocks);
-  AbsKernel<T><<<static_cast<unsigned int>(blocks), kThreadsPerBlock, 0,
-                 static_cast<cudaStream_t>(stream)>>>(x, y, n);
+  AbsKernel<T>
+      <<<kernel_detail::Blocks(n), kernel_detail::kThreads, 0, static_cast<cudaStream_t>(stream)>>>(
+          x, y, n);
   detail::Check(cudaGetLastError(), "launch Abs");
 }
 

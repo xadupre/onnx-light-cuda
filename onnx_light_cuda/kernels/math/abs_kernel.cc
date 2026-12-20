@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "onnx_light_cuda/kernels/math/abs_kernel.h"
+#include "onnx_light_cuda/kernels/transformer/shape_validation.h"
 
 #include "onnx_light_cuda/kernels/kernel_registration.h"
 #include "onnx_light_cuda/memory/cuda_arena.h"
@@ -50,7 +51,9 @@ void AbsKernel::operator()(const Tensor &x, Tensor &output) const {
   if (output.size_bytes() != x.size_bytes()) {
     throw std::invalid_argument("onnx_light_cuda::AbsKernel: output buffer size mismatch.");
   }
-  const auto n = static_cast<std::size_t>(x.element_count());
+  const auto n = transformer::Count(transformer::Dims(x.shape));
+  transformer::Require(x.size_bytes() == transformer::FixedWidthBytes(n, x.element_size()),
+                       "Abs input buffer does not match its shape and data type.");
   if (n == 0) {
     return;
   }

@@ -15,16 +15,7 @@ void TransformerKernel::RunRange(rt::RuntimeContext &ctx) {
     ReadControl(x, ctx, &values[i], sizeof(int64_t));
   }
   const auto [start, limit, delta] = values;
-  Require(delta != 0, "Range delta must not be zero.");
-  uint64_t count = 0;
-  if ((delta > 0 && start < limit) || (delta < 0 && start > limit)) {
-    const uint64_t distance =
-        delta > 0 ? uint64_t(limit) - uint64_t(start) : uint64_t(start) - uint64_t(limit);
-    const uint64_t step = delta > 0 ? uint64_t(delta) : uint64_t(0) - uint64_t(delta);
-    count = 1 + (distance - 1) / step;
-  }
-  Require(count <= uint64_t(std::numeric_limits<int64_t>::max()), "Range result is too large.");
-  Tensor y = Output(ctx, 0, DataType::INT64, {static_cast<int64_t>(count)});
+  Tensor y = Output(ctx, 0, DataType::INT64, {RangeCount(start, limit, delta)});
   ml_cuda_compute::Range(start, delta, static_cast<int64_t *>(y.device_data()), y.element_count());
   Put(ctx, 0, std::move(y));
 }
@@ -51,14 +42,7 @@ void TransformerKernel::RunTile(rt::RuntimeContext &ctx) {
   const auto bytes = rt::ElementSize(x.data_type);
   auto repeats = Indices(rt::GetInput(*node_, 1, ctx), ctx, x.shape.size(),
                          "Tile repeats must be an INT64 vector matching the input rank.");
-  Require(repeats.size() == x.shape.size(), "Tile repeats must match the input rank.");
-  Shape shape = x.shape;
-  for (size_t d = 0; d < shape.size(); ++d) {
-    Require(repeats[d] >= 0 &&
-                (!shape[d] || repeats[d] <= std::numeric_limits<int64_t>::max() / shape[d]),
-            "Tile repeats must be nonnegative and must not overflow the output shape.");
-    shape[d] *= repeats[d];
-  }
+  const Shape shape = TileShape(x.shape, repeats);
   if (shape == x.shape) {
     Put(ctx, 0, x.BorrowView());
     return;

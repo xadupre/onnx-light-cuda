@@ -4,7 +4,9 @@
 
 #include "ml_cuda_compute/math/abs.h"
 #include "ml_cuda_compute/math/matmul.h"
+#include "ml_cuda_compute/math/sigmoid.h"
 #include "ml_cuda_compute/runtime.h"
+#include "ml_cuda_compute/tensor/reindex.h"
 
 #include <gtest/gtest.h>
 
@@ -50,6 +52,12 @@ TEST(CudaRuntime, ChecksMemoryTypeAndDevice) {
 TEST(CudaRuntime, EmptyAbsLaunchesNothing) {
   ml_cuda_compute::AbsFloat32(nullptr, nullptr, 0);
   ml_cuda_compute::AbsInt64(nullptr, nullptr, 0);
+}
+
+TEST(CudaRuntime, NegativeLaunchCountsAreRejected) {
+  EXPECT_THROW(ml_cuda_compute::Sigmoid(nullptr, nullptr, ml_cuda_compute::ScalarType::Float32, -1),
+               std::invalid_argument);
+  EXPECT_THROW(ml_cuda_compute::Range(0, 1, nullptr, -1), std::invalid_argument);
 }
 
 TEST(CudaRuntime, EmptyMatMulLaunchesNothing) {

@@ -55,6 +55,12 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}
         run: python -m pytest unittests
 
+      - name: Check that the device fuzzer skips without CUDA
+        env:
+          CUDA_VISIBLE_DEVICES: "-1"
+          PYTHONPATH: ${{ github.workspace }}
+        run: python fuzz/device.py
+
   test_cuda4cpu:
     name: CUDA numerical checks on CPU (cuda4cpu)
     runs-on: ubuntu-latest
