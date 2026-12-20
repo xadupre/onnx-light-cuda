@@ -18,7 +18,7 @@ runs:
         sccache --start-server || :
         pip install "cmake>=4" nanobind scikit-build-core setuptools numpy pytest ml_dtypes
         source_dir="${RUNNER_TEMP}/onnx-light"
-        release_helper="${GITHUB_WORKSPACE}/tools_ol_cuda/onnx_light_release.py"
+        release_helper="${GITHUB_ACTION_PATH}/../../../tools_ol_cuda/onnx_light_release.py"
         ref="${ONNX_LIGHT_REF:-$(python "$release_helper" version)}"
         python "$release_helper" clone "$source_dir" --version="$ref"
         # Matches the STABLE_ABI of _cudaregister: nanobind keeps separate
