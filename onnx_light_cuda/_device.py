@@ -73,6 +73,8 @@ def make_runtime_context(
     arena: Any = None,
     register: bool = True,
     allow_host_tensors: bool = False,
+    *,
+    retention_cap: int = 0,
 ) -> Any:
     """Creates a ``RuntimeContext`` running on ``GPU<device_index>``.
 
@@ -83,12 +85,16 @@ def make_runtime_context(
     :param register: registers every onnx-light-cuda kernel on the context
     :param allow_host_tensors: accepts CPU control tensors (shapes/axes); data kernels
         still require GPU tensors
+    :param retention_cap: maximum bytes kept in the native arena's free list;
+        defaults to zero. Set the retention policy on ``arena`` itself when supplying one.
     :return: the runtime context
     """
     if arena is None:
         return _extension().make_native_runtime_context(
-            device_index, opset, allow_host_tensors, register
+            device_index, opset, allow_host_tensors, register, retention_cap
         )
+    if retention_cap != 0:
+        raise ValueError("Set the retention policy on the supplied arena, not on the context.")
     context = runtime.RuntimeContext(
         runtime.KernelContext(runtime.default_opset(opset)),
         device=f"GPU{device_index}",
