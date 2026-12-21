@@ -54,7 +54,8 @@ class CudaArena(runtime.DeviceArena):
 
     Released blocks go back to CUDA by default, so a small tensor cannot pin a
     much larger arena block. ``reserved_size`` excludes memory cached by CUDA's
-    pool, ``held_size`` includes it through :meth:`backend_cached_size`.
+    pool. With a compatible onnx-light, ``held_size`` includes it through
+    :meth:`backend_cached_size`.
     Devices without pool support use synchronous CUDA allocation and free.
 
     :param device_index: CUDA device index, the arena manages ``GPU<index>``
@@ -79,8 +80,8 @@ class CudaArena(runtime.DeviceArena):
 
 def _arena_statistics(context: Any) -> dict[str, int]:
     """Returns ``total_allocated_size``, ``peak_allocated_size``, ``reserved_size``
-    and ``held_size`` of ``context``'s arena, including a native arena not visible
-    from Python."""
+    and, when supported by onnx-light, ``held_size`` of ``context``'s arena,
+    including a native arena not visible from Python."""
     return dict(_extension().arena_statistics(context))
 
 

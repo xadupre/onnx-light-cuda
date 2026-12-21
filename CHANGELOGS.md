@@ -10,7 +10,9 @@ All notable changes to this project are documented in this file. The format is b
   `DeviceArena::HeldSize()` (Python `held_size`, `backend_cached_size()`), so
   arena capacity is read the same way on CPU and CUDA.
   `ml_cuda_compute::PoolCachedBytes()` and `pool_cached_size()` expose the cache.
-  Requires onnx-light with `DeviceArena::BackendCachedSize` (xadupre/onnx-light#6274).
+  The arena integration is enabled only with onnx-light providing
+  `DeviceArena::BackendCachedSize` (xadupre/onnx-light#6274); the pinned
+  0.2.16 release does not provide `held_size`.
 - The CUDA fatbinary is compressed with nvcc `--compress-mode=size`
   (`ONNX_LIGHT_CUDA_FATBIN_COMPRESSION`), making multi-architecture objects
   several times smaller.

@@ -31,8 +31,9 @@ inline constexpr int kDeviceErrorCount = 2;
 ///
 /// By default, released blocks go back to CUDA instead of being held by the
 /// arena, where a small tensor could pin a much larger block. ``ReservedSize``
-/// does not include memory cached in CUDA's pool, ``HeldSize`` does. A nonzero
-/// ``retention_cap`` opts into the base arena's best-fit reuse.
+/// does not include memory cached in CUDA's pool. When supported by onnx-light,
+/// ``HeldSize`` includes it. A nonzero ``retention_cap`` opts into the base
+/// arena's best-fit reuse.
 class CudaArena : public ONNX_LIGHT_NAMESPACE::core::runtime::DeviceArena {
 public:
   explicit CudaArena(ONNX_LIGHT_NAMESPACE::core::symbolic::Device device =
@@ -57,7 +58,7 @@ public:
 protected:
   /// Returns the memory CUDA's pool keeps cached on the arena's device, shared
   /// with every other pool allocation on that device.
-  std::size_t BackendCachedSize() const noexcept override;
+  std::size_t BackendCachedSize() const noexcept;
   std::unique_ptr<ONNX_LIGHT_NAMESPACE::core::runtime::DeviceBlock>
   AllocateBlock(std::size_t bytes) override;
   void CopyBlock(ONNX_LIGHT_NAMESPACE::core::runtime::DeviceBlock &destination,

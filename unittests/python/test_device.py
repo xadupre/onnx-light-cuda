@@ -29,6 +29,14 @@ class TestDeviceHelpers(ExtTestCase):
         self.assertEqual(olc.CudaArena(1).device, "GPU1")
         self.assertEqual(olc.CudaArena().total_allocated_size, 0)
 
+    def test_arena_statistics_held_size_availability(self):
+        for arena in (olc.CudaArena(), None):
+            context = olc.make_runtime_context(arena=arena, register=False)
+            self.assertEqual(
+                "held_size" in _arena_statistics(context),
+                hasattr(runtime.DeviceArena, "held_size"),
+            )
+
     def test_make_runtime_context_registers_kernels(self):
         context = olc.make_runtime_context(register=False)
         self.assertEqual(olc.register_kernels_for_session(context), len(olc.registered_kernels()))
@@ -56,6 +64,8 @@ class TestDeviceHelpers(ExtTestCase):
                 del temporary
 
     def test_held_size_includes_the_memory_cached_by_the_pool(self):
+        if not hasattr(runtime.DeviceArena, "held_size"):
+            self.skipTest("onnx-light does not support held_size")
         if olc.device_count() == 0:
             self.skipTest("No CUDA device available")
         large = np.zeros(1 << 20, dtype=np.float32)
