@@ -180,25 +180,29 @@ intermediate values.
 ### CUDA model benchmarks
 
 From the source checkout, benchmark a local ONNX LLM with past/present KV caches
-against ONNX Runtime's CUDA provider (`onnxruntime-gpu`). Neither benchmark
-downloads models. Keep any external weights next to the model.
+against ONNX Runtime's CUDA provider (`onnxruntime-gpu`). Keep any external
+weights next to the model.
 
 The forward-pass benchmark reports median prefill and one-token decode latency
-and checks logits and KV caches against the ORT reference. Both benchmarks use
-the model unchanged, at its native precision (FLOAT or FLOAT16 logits):
+and checks logits and KV caches against the ORT reference at the model's native
+precision (FLOAT or FLOAT16 logits):
 
 ```bash
 PYTHONPATH=$PWD:$PYTHONPATH python -m tools_ol_cuda.benchmark_model /path/to/model.onnx \
     --allow-mismatch
 ```
 
-The generation benchmark compares greedy token selection over several steps,
-keeping each runtime's KV caches on CUDA:
+For generation, use an onnx-light version that provides the unified
+`benchmark` command. It compares greedy token selection over several steps,
+keeping each runtime's KV caches on CUDA and reporting decode latency per token:
 
 ```bash
-PYTHONPATH=$PWD:$PYTHONPATH python -m tools_ol_cuda.benchmark_model_generate /path/to/model.onnx \
-    --prompt-length 256 --new-tokens 10 --warmup 2 --repeat 10
+python -m onnx_light benchmark /path/to/model.onnx \
+    --mode generate --device cuda --register onnx_light_cuda \
+    --prefill-length 256 --new-tokens 10 --warmup 2 --repeat 10
 ```
+
+Pass `--no-compare` to the unified command to run without `onnxruntime-gpu`.
 
 Pass `--optimize-cuda` to either benchmark to fuse static weight transposes
 and SwiGLU blocks and omit unused optional RMS outputs for onnx-light-cuda.
@@ -209,13 +213,12 @@ token through a compatible CUDA LM head. This leaves KV caches unchanged.
 ONNX Runtime still computes all logits, so timings compare the time to generate
 the same tokens, not the time to compute the same output tensors.
 
-Both benchmarks print progress on stderr by default. `-v` adds session details,
-`-vv` adds per-run timings, and `--quiet` keeps only the final report on stdout.
-In the forward-pass benchmark, the first warmup also supplies the outputs for
-validation. CUDA kernel usage is recorded during validation, not throughout
-timed passes. With `--warmup 0`, the forward benchmark still performs one
-untimed validation run; generation checks the first timed run instead.
-Ctrl+C stops the active benchmark worker.
+Both benchmarks print progress on stderr by default, and `--quiet` keeps
+only the final report on stdout. In the forward-pass benchmark, the first
+warmup also supplies the outputs for validation. CUDA kernel usage is
+recorded during validation, not throughout timed passes. With `--warmup 0`,
+the forward benchmark still performs one untimed validation run.
+Ctrl+C stops its active benchmark worker.
 The CUDA runner releases intermediates at their last use and disables arena
 block retention by default. To reuse small buffers and reduce allocation calls
 in generation, try `--cuda-arena-retention-mib 1`. This caps the native arena's
