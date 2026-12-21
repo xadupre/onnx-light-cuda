@@ -27,6 +27,17 @@ def device_count() -> int:
     return int(_extension().device_count())
 
 
+def compiled_architectures() -> list[str]:
+    """Returns the CUDA architectures the kernels were compiled for.
+
+    Names follow nvcc: ``sm_XX`` is machine code for compute capability
+    ``X.X``, ``compute_XX`` is PTX the driver compiles for newer GPUs,
+    e.g. ``["sm_89", "sm_90", "sm_100", "sm_110", "sm_120", "compute_120"]``.
+    It does not need a GPU.
+    """
+    return list(_extension().compiled_architectures())
+
+
 def synchronize(device_index: int = 0) -> None:
     """Waits for all work queued on ``device_index`` and reports kernel failures.
 

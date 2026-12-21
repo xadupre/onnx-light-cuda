@@ -5,6 +5,8 @@
 #pragma once
 
 #include <cstddef>
+#include <string>
+#include <vector>
 
 namespace ml_cuda_compute {
 
@@ -22,6 +24,12 @@ enum class CopyKind {
 /// Returns the number of visible CUDA devices, or ``0`` when no driver or
 /// device is available. Never throws.
 int DeviceCount() noexcept;
+
+/// Returns the CUDA architectures this library was compiled for, as nvcc code
+/// names: ``sm_XX`` for machine code, ``compute_XX`` for PTX the driver can
+/// compile for newer GPUs, e.g. ``{"sm_89", "sm_90", "sm_120", "compute_120"}``.
+/// Never touches the driver.
+std::vector<std::string> CompiledArchitectures();
 
 /// Selects the current CUDA device of the calling thread.
 /// @throws std::runtime_error on failure.

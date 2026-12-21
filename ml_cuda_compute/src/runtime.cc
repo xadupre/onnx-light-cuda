@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace ml_cuda_compute {
 namespace {
@@ -40,6 +41,12 @@ int DeviceCount() noexcept {
     return 0;
   }
   return count;
+}
+
+std::vector<std::string> CompiledArchitectures() {
+  return {
+#include "compiled_architectures.inc"
+  };
 }
 
 void SetDevice(int device_index) { detail::Check(cudaSetDevice(device_index), "cudaSetDevice"); }

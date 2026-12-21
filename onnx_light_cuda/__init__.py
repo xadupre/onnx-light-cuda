@@ -9,6 +9,7 @@ inputs, intermediates and outputs stay in device memory.
 
 from ._device import (
     CudaArena,
+    compiled_architectures,
     device_count,
     make_runtime_context,
     synchronize,
@@ -36,6 +37,7 @@ __all__ = [
     "CudaArena",
     "RegisteredKernel",
     "clear_used_kernel_names",
+    "compiled_architectures",
     "device_count",
     "make_runtime_context",
     "optimize_model_for_cuda",

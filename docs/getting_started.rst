@@ -24,9 +24,15 @@ Build in place
 ``--onnx-light-source`` links against the onnx-light runtime already
 importable from Python.
 
-On a machine with a CUDA GPU, add ``--cuda-native`` to build only for the
-architectures detected on that machine. Without it, the default is
-``all-major``, which also works without a GPU.
+``setup.py`` builds only for the CUDA GPUs detected on this machine. Add
+``--cuda-portable`` to build for Ada (``sm_89``) and every later major
+architecture instead, which also works without a GPU.
+:func:`onnx_light_cuda.compiled_architectures` returns the list used.
+
+The fatbinary embedding every architecture is compressed
+(``--compress-mode=size``); the driver decompresses only the image matching
+the GPU. Set ``-DONNX_LIGHT_CUDA_FATBIN_COMPRESSION=none`` (or ``speed``,
+``balance``, ``default``) to change it.
 
 With pixi
 ---------

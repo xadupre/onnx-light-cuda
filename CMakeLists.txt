@@ -9,16 +9,31 @@ if(NOT _is_multi_config AND NOT CMAKE_BUILD_TYPE)
       "Debug" "Release" "RelWithDebInfo" "MinSizeRel")
 endif()
 
-# Compiling every major architecture keeps the binaries portable by default.
 option(ONNX_LIGHT_CUDA_NATIVE_ARCHITECTURES
        "Build only for CUDA architectures detected on this machine." OFF)
+set(_onnx_light_cuda_default_architectures OFF)
 if(ONNX_LIGHT_CUDA_NATIVE_ARCHITECTURES)
   set(CMAKE_CUDA_ARCHITECTURES native)
 elseif(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+  # Replaced after project() once the toolkit's architectures are known.
   set(CMAKE_CUDA_ARCHITECTURES all-major)
+  set(_onnx_light_cuda_default_architectures ON)
 endif()
 
 project(onnx_light_cuda VERSION 0.2.16 LANGUAGES CXX CUDA)
+
+# The default targets Ada (8.9) and every later major architecture supported by
+# the toolkit, with PTX for the newest one so future GPUs still run.
+if(_onnx_light_cuda_default_architectures AND CMAKE_CUDA_ARCHITECTURES_ALL_MAJOR)
+  set(CMAKE_CUDA_ARCHITECTURES 89-real)
+  foreach(_arch IN LISTS CMAKE_CUDA_ARCHITECTURES_ALL_MAJOR)
+    string(REGEX MATCH "^[0-9]+" _arch_number "${_arch}")
+    if(_arch_number GREATER 89)
+      list(APPEND CMAKE_CUDA_ARCHITECTURES "${_arch}")
+    endif()
+  endforeach()
+endif()
+message(STATUS "onnx-light-cuda: CUDA architectures ${CMAKE_CUDA_ARCHITECTURES}")
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/pyproject.toml")

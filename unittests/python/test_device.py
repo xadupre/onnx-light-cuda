@@ -18,6 +18,12 @@ class TestDeviceHelpers(ExtTestCase):
     def test_device_count(self):
         self.assertGreaterEqual(olc.device_count(), 0)
 
+    def test_compiled_architectures(self):
+        architectures = olc.compiled_architectures()
+        self.assertTrue(architectures)
+        for name in architectures:
+            self.assertRegex(name, r"^(sm|compute)_[0-9]+[a-z]?$")
+
     def test_arena_device(self):
         self.assertEqual(olc.CudaArena(1).device, "GPU1")
         self.assertEqual(olc.CudaArena().total_allocated_size, 0)

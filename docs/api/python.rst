@@ -8,6 +8,8 @@ Device
 
 .. autofunction:: onnx_light_cuda.device_count
 
+.. autofunction:: onnx_light_cuda.compiled_architectures
+
 .. autofunction:: onnx_light_cuda.synchronize
 
 .. autofunction:: onnx_light_cuda.make_runtime_context

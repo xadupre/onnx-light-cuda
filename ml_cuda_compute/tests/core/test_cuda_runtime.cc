@@ -11,10 +11,20 @@
 #include <gtest/gtest.h>
 
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace {
 
 TEST(CudaRuntime, DeviceCountNeverThrows) { EXPECT_GE(ml_cuda_compute::DeviceCount(), 0); }
+
+TEST(CudaRuntime, CompiledArchitecturesUseNvccNames) {
+  const std::vector<std::string> architectures = ml_cuda_compute::CompiledArchitectures();
+  ASSERT_FALSE(architectures.empty());
+  for (const std::string &name : architectures) {
+    EXPECT_TRUE(name.rfind("sm_", 0) == 0 || name.rfind("compute_", 0) == 0) << name;
+  }
+}
 
 TEST(CudaRuntime, ZeroByteAllocationReturnsNull) {
   EXPECT_EQ(ml_cuda_compute::Allocate(0, 0), nullptr);
