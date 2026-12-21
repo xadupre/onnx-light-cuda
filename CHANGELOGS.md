@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- The CUDA fatbinary is compressed with nvcc `--compress-mode=size`
+  (`ONNX_LIGHT_CUDA_FATBIN_COMPRESSION`), making multi-architecture objects
+  several times smaller.
+- `compiled_architectures()` (C++ `ml_cuda_compute::CompiledArchitectures()`)
+  returns the CUDA architectures the kernels were compiled for.
 - CUDA `com.microsoft::MatMulNBits` for symmetric 2-, 4- and 8-bit block-32
   weights with FLOAT16, FLOAT32 or BFLOAT16 activations and FP32 accumulation.
 - `MatMul` runs on cuBLASLt with a workspace allocated from the context's arena,
@@ -18,6 +23,10 @@ All notable changes to this project are documented in this file. The format is b
 - `Add` of a dense tensor and a bias repeated across leading axes, such as an
   attention mask broadcast over heads, runs a kernel that indexes the bias with
   one modulo instead of the general broadcast kernel.
+- The default CUDA architectures drop `sm_75` and `sm_80` and start at Ada
+  (`sm_89`), followed by every later major architecture with PTX for the newest.
+- `setup.py build_ext` compiles only for the local GPUs unless
+  `--cuda-portable` is passed or `CMAKE_ARGS` sets `CMAKE_CUDA_ARCHITECTURES`.
 - With the default native CUDA arena, `Gather` and checked integer `Div`, `Mod`
   and `Pow` no longer block the host: an out-of-bounds index or invalid integer
   result is raised by the next `synchronize()` or `to_host()`. Buffers allocated

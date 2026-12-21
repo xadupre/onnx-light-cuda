@@ -97,12 +97,12 @@ jobs:
           cmake --build "$GITHUB_WORKSPACE/build/cuda4cpu" --parallel "$(nproc)"
 
       - name: Run compute tests on the CPU
-        run: ctest --test-dir "$GITHUB_WORKSPACE/build/cuda4cpu" --output-on-failure --no-tests=error
+        run: ctest --test-dir "$GITHUB_WORKSPACE/build/cuda4cpu" --verbose --no-tests=error
 
       - name: Run compute tests in reverse thread order
         env:
           CUDA4CPU_SCHEDULE: reverse
-        run: ctest --test-dir "$GITHUB_WORKSPACE/build/cuda4cpu" --output-on-failure --no-tests=error
+        run: ctest --test-dir "$GITHUB_WORKSPACE/build/cuda4cpu" --verbose --no-tests=error
 
   test_macos:
     name: Python without CUDA (macos-latest)
@@ -168,4 +168,4 @@ jobs:
       - name: Run C++ tests
         run: |
           $env:PATH = "$env:CUDA_PATH\bin\x64;$env:PATH"
-          ctest --test-dir build/cpp --output-on-failure --no-tests=error
+          ctest --test-dir build/cpp --verbose --no-tests=error
