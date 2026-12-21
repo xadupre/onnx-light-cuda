@@ -94,7 +94,7 @@ cmake -S "$PWD" -B "$PWD/build/cuda4cpu" -G Ninja \
 cmake --build "$PWD/build/cuda4cpu" --parallel "$(nproc)"
 ctest --test-dir "$PWD/build/cuda4cpu" --output-on-failure --no-tests=error
 CUDA4CPU_SCHEDULE=reverse ctest --test-dir "$PWD/build/cuda4cpu" \
-  --output-on-failure --no-tests=error -R '^RMSNormalization\.'
+  --output-on-failure --no-tests=error
 ```
 
 This build needs neither NVIDIA's toolkit nor onnx-light. The CPU results can
