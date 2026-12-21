@@ -50,7 +50,7 @@ def _ctest_command(build_temp):
         "ctest",
         "--test-dir",
         str(build_temp),
-        "--output-on-failure",
+        "--verbose",
         "--build-config",
         "Release",
         "--timeout",
