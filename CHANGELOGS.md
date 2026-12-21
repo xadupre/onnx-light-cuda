@@ -20,6 +20,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- `Add` of a dense tensor and a bias repeated across leading axes, such as an
+  attention mask broadcast over heads, runs a kernel that indexes the bias with
+  one modulo instead of the general broadcast kernel.
 - The default CUDA architectures drop `sm_75` and `sm_80` and start at Ada
   (`sm_89`), followed by every later major architecture with PTX for the newest.
 - `setup.py build_ext` compiles only for the local GPUs unless

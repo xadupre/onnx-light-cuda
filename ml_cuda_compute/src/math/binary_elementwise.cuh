@@ -231,6 +231,24 @@ inline int64_t RowBiasWidth(const BroadcastLayout &layout) {
   return layout.dims[last];
 }
 
+// A dense suffix repeated across leading axes only needs one modulo.
+inline int64_t RepeatedSuffixSize(const BroadcastLayout &layout) {
+  int64_t size = 1;
+  bool repeated = false;
+  for (int d = layout.rank - 1; d >= 0; --d) {
+    if (layout.dims[d] == 1)
+      continue;
+    if (layout.strides[d] == 0) {
+      repeated = true;
+      continue;
+    }
+    if (repeated || layout.strides[d] != size)
+      return 0;
+    size *= layout.dims[d];
+  }
+  return repeated ? size : 0;
+}
+
 template <typename T, bool BiasFirst>
 __global__ void RowBiasAddKernel(const T *data, const T *bias, T *out, int64_t columns,
                                  int64_t tiles_per_row, int64_t tiles) {
@@ -241,6 +259,17 @@ __global__ void RowBiasAddKernel(const T *data, const T *bias, T *out, int64_t c
     const int64_t i = (tile / tiles_per_row) * columns + col;
     const auto x = static_cast<ComputeType<T>>(data[i]);
     const auto b = static_cast<ComputeType<T>>(bias[col]);
+    out[i] = static_cast<T>(BiasFirst ? b + x : x + b);
+  }
+}
+
+template <typename T, bool BiasFirst>
+__global__ void RepeatedAddKernel(const T *data, const T *bias, T *out, int64_t count,
+                                  uint32_t period) {
+  for (int64_t i = int64_t(blockIdx.x) * blockDim.x + threadIdx.x; i < count;
+       i += int64_t(blockDim.x) * gridDim.x) {
+    const auto x = static_cast<ComputeType<T>>(data[i]);
+    const auto b = static_cast<ComputeType<T>>(bias[static_cast<uint32_t>(i) % period]);
     out[i] = static_cast<T>(BiasFirst ? b + x : x + b);
   }
 }
@@ -289,6 +318,23 @@ struct Arguments {
               <<<blocks, kThreads>>>(static_cast<const L *>(a), static_cast<const L *>(b),
                                      static_cast<L *>(y), columns, tiles_per_row, tiles);
         return;
+      }
+      if (count <= std::numeric_limits<uint32_t>::max()) {
+        const int64_t suffix = bias_first            ? RepeatedSuffixSize(la)
+                               : am == 1 && bm == -1 ? RepeatedSuffixSize(lb)
+                                                     : 0;
+        if (suffix > 1 && suffix < count && count % suffix == 0) {
+          const auto period = static_cast<uint32_t>(suffix);
+          if (bias_first)
+            RepeatedAddKernel<L, true>
+                <<<Blocks(count), kThreads>>>(static_cast<const L *>(b), static_cast<const L *>(a),
+                                              static_cast<L *>(y), count, period);
+          else
+            RepeatedAddKernel<L, false>
+                <<<Blocks(count), kThreads>>>(static_cast<const L *>(a), static_cast<const L *>(b),
+                                              static_cast<L *>(y), count, period);
+          return;
+        }
       }
     }
     BinaryKernel<op><<<Blocks(count), kThreads>>>(static_cast<const L *>(a),
