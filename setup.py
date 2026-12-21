@@ -29,7 +29,13 @@ def _set_cmake_default_define(cmake_args, name, value):
 
 
 def _has_cmake_define(cmake_args, name):
-    return any(arg.startswith((f"-D{name}=", f"-D{name}:")) for arg in cmake_args)
+    prefixes = (f"-D{name}=", f"-D{name}:")
+    for index, arg in enumerate(cmake_args):
+        if arg == "-D" and index + 1 < len(cmake_args):
+            arg = f"-D{cmake_args[index + 1]}"
+        if arg.startswith(prefixes):
+            return True
+    return False
 
 
 def _build_ext_cmake_args(cuda_native=False, cuda_portable=False):
