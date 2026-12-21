@@ -36,9 +36,8 @@ All notable changes to this project are documented in this file. The format is b
   Compute and ONNX wrappers are split by operator.
 - `tools_ol_cuda.run_qwen` for CUDA prefill and cached decoding, and numerical tests of
   all three floating types. Optional host control tensors in `make_runtime_context`.
-- `tools_ol_cuda.benchmark_model` and `tools_ol_cuda.benchmark_model_generate` benchmark
-  local ONNX LLMs against ONNX Runtime CUDA, with progress on stderr by default.
-  Both use the model's native precision and never download or convert models.
+- Forward and generation benchmarks use the unified `python -m onnx_light benchmark`
+  command in place of the standalone CUDA benchmark scripts.
 - CUDA model optimization fuses static transposed MatMul weights into cuBLAS
   transpose operations; cached decode attention avoids score-matrix allocation.
 - `ml_cuda_compute/include` mirrors `ml_cuda_compute/src`: one header per operator.
