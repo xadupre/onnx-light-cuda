@@ -220,10 +220,21 @@ recorded during validation, not throughout timed passes. With `--warmup 0`,
 the forward benchmark still performs one untimed validation run.
 Ctrl+C stops its active benchmark worker.
 The CUDA runner releases intermediates at their last use and disables arena
-block retention by default. To reuse small buffers and reduce allocation calls
-in generation, try `--cuda-arena-retention-mib 1`. This caps the native arena's
-free list, not its total memory use. For your own native context, pass
-`retention_cap` in bytes to `make_runtime_context()`.
+block retention by default. Compare `--cuda-arena-retention-mib 0` and `1` with
+either benchmark to measure whether reusing small buffers helps decode:
+
+```bash
+for cap in 0 1; do
+    python -m tools_ol_cuda.benchmark_model /path/to/model.onnx \
+        --prompt-length 4096 --warmup 4 --repeat 11 --optimize-cuda \
+        --cuda-arena-retention-mib "$cap"
+done
+```
+
+An explicit cap makes the forward benchmark report reserved and peak live
+arena memory for both phases, outside the timed runs. The cap applies only
+to the native arena's free list, not its total memory use or to ONNX Runtime.
+For your own native context, pass `retention_cap` in bytes to `make_runtime_context()`.
 Arena statistics include `MatMul` workspaces but exclude memory cached by
 CUDA's memory pool and loaded kernel code.
 

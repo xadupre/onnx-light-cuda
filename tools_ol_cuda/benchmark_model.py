@@ -390,6 +390,7 @@ def _measure_backend(
     allow_mismatch=False,
     verbose=0,
     optimize_cuda=False,
+    retention_cap=None,
 ):
     results = {}
     mismatches = {}
@@ -403,7 +404,13 @@ def _measure_backend(
             started = perf_counter()
             try:
                 if backend == "onnx-light-cuda":
-                    runner = _CudaRunner(model, feeds, expected.files, optimize=optimize_cuda)
+                    runner = _CudaRunner(
+                        model,
+                        feeds,
+                        expected.files,
+                        optimize=optimize_cuda,
+                        retention_cap=0 if retention_cap is None else retention_cap,
+                    )
                 else:
                     runner = _OrtRunner(model, feeds, expected.files)
                 _progress(
@@ -445,6 +452,8 @@ def _measure_backend(
                 level=3,
             )
         results[phase] = float(np.median(samples)) * 1000
+        if isinstance(runner, _CudaRunner) and retention_cap is not None:
+            results[f"{phase}_arena"] = runner.arena_statistics(runner.context)
         _progress(verbose, f"{label}: median {results[phase]:.3f} ms")
         del runner
     if mismatches:
@@ -463,6 +472,11 @@ def main(argv=None):
     _add_progress_options(parser)
     _add_cuda_optimization_option(parser)
     parser.add_argument(
+        "--cuda-arena-retention-mib",
+        type=int,
+        help="Cap the native CUDA free-block cache in MiB (default: 0) and report arena memory",
+    )
+    parser.add_argument(
         "--allow-mismatch",
         action="store_true",
         help="Report numerical tolerance violations without skipping timing",
@@ -472,6 +486,9 @@ def main(argv=None):
         parser.error("prompt length and repeat must be positive")
     if args.warmup < 0:
         parser.error("--warmup must be nonnegative")
+    retention_mib = args.cuda_arena_retention_mib
+    if retention_mib is not None and retention_mib < 0:
+        parser.error("--cuda-arena-retention-mib must be nonnegative")
 
     model = args.model.resolve(strict=True)
     _progress(args.verbose, f"Reading model {model}")
@@ -507,6 +524,7 @@ def main(argv=None):
                 args.allow_mismatch,
                 args.verbose,
                 args.optimize_cuda,
+                None if retention_mib is None else retention_mib * 2**20,
             )
             if "unsupported" in timings[backend]:
                 _progress(
@@ -549,6 +567,14 @@ def main(argv=None):
                 f"({groups}); greedy next token {token}."
             )
     ort, cuda = (timings[backend] for backend in BACKENDS)
+    if retention_mib is not None and "unsupported" not in cuda:
+        print(f"onnx-light-cuda arena (free-block cap: {retention_mib} MiB):")
+        for phase in ("prefill", "decode"):
+            stats = cuda[f"{phase}_arena"]
+            print(
+                f"  {phase}: {stats['reserved_size']} bytes reserved after timing, "
+                f"{stats['peak_allocated_size']} bytes peak live"
+            )
     if "unsupported" in ort or "unsupported" in cuda:
         print("Speedup unavailable because one backend could not run this model.")
     else:

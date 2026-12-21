@@ -261,6 +261,28 @@ def test_forward_rejects_dtype(capsys):
     assert "unrecognized arguments: --dtype float16" in capsys.readouterr().err
 
 
+def test_forward_rejects_negative_retention(capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["unused.onnx", "--cuda-arena-retention-mib", "-1"])
+    assert exc.value.code == 2
+    assert "--cuda-arena-retention-mib must be nonnegative" in capsys.readouterr().err
+
+
+def test_forward_reports_retention_comparison(local_model, run_benchmark):
+    model = local_model("float32")
+    reserved = []
+    for cap in ("0", "1"):
+        result = run_benchmark(
+            "benchmark_model", model, "--quiet", "--cuda-arena-retention-mib", cap
+        )
+        assert "Speedup (ORT / onnx-light-cuda)" in result.stdout
+        assert f"onnx-light-cuda arena (free-block cap: {cap} MiB):" in result.stdout
+        (decode,) = [line for line in result.stdout.splitlines() if line.startswith("  decode: ")]
+        reserved.append(int(decode.split()[1]))
+        assert "bytes peak live" in decode
+    assert reserved[1] > reserved[0]
+
+
 def test_forward_without_position_ids(local_model, run_benchmark):
     model = local_model("float16", with_position_ids=False)
     result = run_benchmark("benchmark_model", model, "--quiet", "--warmup", "0")
