@@ -15,6 +15,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- `Add` of a dense tensor and a bias repeated across leading axes, such as an
+  attention mask broadcast over heads, runs a kernel that indexes the bias with
+  one modulo instead of the general broadcast kernel.
 - With the default native CUDA arena, `Gather` and checked integer `Div`, `Mod`
   and `Pow` no longer block the host: an out-of-bounds index or invalid integer
   result is raised by the next `synchronize()` or `to_host()`. Buffers allocated

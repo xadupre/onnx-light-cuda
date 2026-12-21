@@ -373,6 +373,18 @@ class TestTransformer(unittest.TestCase):
         (y,) = self.run_op("Add", {"a": a, "b": b}, opset=7)
         np.testing.assert_array_equal(y, [[10, 20], [10, 20]])
 
+    def test_broadcast_add_repeated_attention_mask(self):
+        rng = np.random.default_rng(42)
+        for dtype in DTYPES:
+            data = rng.normal(size=(2, 4, 17, 31)).astype(dtype)
+            for shape in ((1, 1, 17, 31), (2, 1, 17, 31)):
+                mask = rng.normal(size=shape).astype(dtype)
+                expected = (data.astype(np.float32) + mask.astype(np.float32)).astype(dtype)
+                for left, right in ((data, mask), (mask, data)):
+                    with self.subTest(dtype=dtype, shape=shape, left=left.shape):
+                        (actual,) = self.run_op("Add", {"a": left, "b": right})
+                        np.testing.assert_array_equal(actual, expected)
+
     def test_binary_arithmetic(self):
         for dtype in (*DTYPES, np.float64):
             a = np.array([[-5], [6]], dtype=dtype)
