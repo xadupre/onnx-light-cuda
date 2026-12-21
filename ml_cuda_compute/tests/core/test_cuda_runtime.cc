@@ -54,6 +54,9 @@ TEST(CudaRuntime, PoolCachedBytesReturnsZeroWithoutPoolSupport) {
 }
 
 TEST(CudaRuntime, PoolCachedBytesMatchesCudaCounters) {
+#if __has_include(<cuda4cpu.hpp>)
+  GTEST_SKIP() << "cuda4cpu does not retain memory in CUDA pools";
+#endif
   const int count = ml_cuda_compute::DeviceCount();
   int device = 0;
   for (; device < count; ++device) {
