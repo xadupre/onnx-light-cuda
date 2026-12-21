@@ -48,7 +48,9 @@ def _build_ext_cmake_args(cuda_native=False, cuda_portable=False):
         return _set_cmake_define(cmake_args, option, "OFF")
     if _has_cmake_define(cmake_args, "CMAKE_CUDA_ARCHITECTURES"):
         return _set_cmake_default_define(cmake_args, option, "OFF")
-    return _set_cmake_default_define(cmake_args, option, "ON")
+    if _has_cmake_define(cmake_args, option):
+        return cmake_args
+    return _set_cmake_define(cmake_args, option, "ON")
 
 
 def _default_parallel_jobs():
