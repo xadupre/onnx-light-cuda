@@ -23,8 +23,8 @@
 python setup.py build_ext --inplace --cpp-tests --onnx-light-source
 ```
 
-Add `CMAKE_ARGS="-DCMAKE_CUDA_ARCHITECTURES=native"` to compile only for the
-local GPU.
+`setup.py` compiles only for the local GPU by default; add `--cuda-portable`
+(or set `-DCMAKE_CUDA_ARCHITECTURES` in `CMAKE_ARGS`) when no GPU is visible.
 
 ## C++ formatting (clang-format)
 

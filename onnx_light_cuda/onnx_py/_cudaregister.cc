@@ -70,6 +70,9 @@ NB_MODULE(_cudaregister, m) {
   m.def("device_count", &ml_cuda_compute::DeviceCount,
         "Returns the number of visible CUDA devices, 0 when none is available.");
 
+  m.def("compiled_architectures", &ml_cuda_compute::CompiledArchitectures,
+        "Returns the CUDA architectures the kernels were compiled for (sm_XX, compute_XX).");
+
   m.def(
       "synchronize", [](int device_index) { onnx_light_cuda::Synchronize(device_index); },
       nb::arg("device_index") = 0,

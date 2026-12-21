@@ -45,17 +45,29 @@ python setup.py build_ext --inplace --cpp-tests --onnx-light-source
 PYTHONPATH=$PWD:$PYTHONPATH python -m pytest unittests
 ```
 
-The default build targets `all-major` CUDA architectures and works without a
-GPU. Pass `--cuda-native` to build only for the architectures of the CUDA GPUs
-visible on this machine:
+`setup.py` builds only for the architectures of the CUDA GPUs visible on this
+machine, so it needs a GPU. Pass `--cuda-portable` to build for the default
+list instead, which works without a GPU: Ada (`sm_89`) and every later major
+architecture supported by the toolkit, with PTX for the newest one (with CUDA
+13: `sm_89`, `sm_90`, `sm_100`, `sm_110`, `sm_120`, `compute_120`):
 
 ```bash
-python setup.py build_ext --inplace --cpp-tests --onnx-light-source --cuda-native
+python setup.py build_ext --inplace --cpp-tests --onnx-light-source --cuda-portable
 ```
 
-This option requires a visible CUDA GPU and takes precedence over
-`CMAKE_CUDA_ARCHITECTURES`. For a direct CMake build, set
-`-DONNX_LIGHT_CUDA_NATIVE_ARCHITECTURES=ON` at configuration time.
+Architectures set in `CMAKE_ARGS` with `-DCMAKE_CUDA_ARCHITECTURES` are kept
+unless `--cuda-native` is passed. A direct CMake build, as used by `pip` and the
+release wheels, uses the default list; set
+`-DONNX_LIGHT_CUDA_NATIVE_ARCHITECTURES=ON` to target this machine's GPUs.
+`onnx_light_cuda.compiled_architectures()` (C++:
+`ml_cuda_compute::CompiledArchitectures()`) returns the list a build was
+compiled for.
+
+The fatbinary holding every architecture is compressed with nvcc
+`--compress-mode=size` (`-Xfatbin=-compress-all` before CUDA 12.8); the driver
+decompresses only the image matching the GPU when the module loads. Set
+`-DONNX_LIGHT_CUDA_FATBIN_COMPRESSION` to `speed`, `balance`, `default`, or
+`none` to change it.
 
 For Pixi builds, run `pixi install --locked -e dev` to use the committed
 dependencies. After changing `pixi.toml`, run `pixi lock` and commit the updated
