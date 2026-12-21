@@ -158,9 +158,14 @@ NB_MODULE(_cudaregister, m) {
         stats["total_allocated_size"] = arena->TotalAllocatedSize();
         stats["peak_allocated_size"] = arena->PeakAllocatedSize();
         stats["reserved_size"] = arena->ReservedSize();
+        stats["held_size"] = arena->HeldSize();
         return stats;
       },
       nb::arg("context"), "Returns the memory statistics of the context's DeviceArena.");
+
+  m.def("pool_cached_size", &ml_cuda_compute::PoolCachedBytes, nb::arg("device_index") = 0,
+        "Returns the bytes CUDA's memory pool keeps cached on ``device_index``, ``0`` without "
+        "a pool.");
 
   m.def(
       "allocate_buffer",

@@ -154,6 +154,10 @@ void Synchronize(int device_index) {
   CheckDeviceErrors(device_index);
 }
 
+std::size_t CudaArena::BackendCachedSize() const noexcept {
+  return ml_cuda_compute::PoolCachedBytes(sym_ns::GPUIndex(device()));
+}
+
 std::unique_ptr<rt_ns::DeviceBlock> CudaArena::AllocateBlock(std::size_t bytes) {
   return std::make_unique<CudaBlock>(sym_ns::GPUIndex(device()), bytes);
 }

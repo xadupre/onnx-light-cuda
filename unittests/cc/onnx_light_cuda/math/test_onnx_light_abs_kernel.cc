@@ -118,6 +118,14 @@ TEST_F(OnnxLightCudaAbsKernel, SmallAllocationDoesNotPinReleasedLargeBlock) {
   EXPECT_EQ(arena_->ReservedSize(), large_bytes + sizeof(float));
 }
 
+TEST_F(OnnxLightCudaAbsKernel, HeldSizeIncludesTheMemoryCachedByThePool) {
+  auto large = arena_->Allocate(4 * 1024 * 1024);
+  large.reset();
+  // The arena gave the block back to CUDA, whose pool may keep it cached.
+  EXPECT_EQ(arena_->ReservedSize(), 0u);
+  EXPECT_EQ(arena_->HeldSize(), ml_cuda_compute::PoolCachedBytes(0));
+}
+
 TEST_F(OnnxLightCudaAbsKernel, AllTypesThroughOperator) {
   onnx_light_cuda::AbsKernel kernel(rt_ns::KernelContext(rt_ns::DefaultOpset(18)));
   auto check = [&]<typename T>(rt_ns::DataType type, std::vector<T> values,

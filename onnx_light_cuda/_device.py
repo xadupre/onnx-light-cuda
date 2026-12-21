@@ -53,7 +53,8 @@ class CudaArena(runtime.DeviceArena):
     """``DeviceArena`` backed by CUDA's legacy-default-stream memory pool.
 
     Released blocks go back to CUDA by default, so a small tensor cannot pin a
-    much larger arena block. Arena statistics exclude memory cached by CUDA.
+    much larger arena block. ``reserved_size`` excludes memory cached by CUDA's
+    pool, ``held_size`` includes it through :meth:`backend_cached_size`.
     Devices without pool support use synchronous CUDA allocation and free.
 
     :param device_index: CUDA device index, the arena manages ``GPU<index>``
@@ -71,10 +72,15 @@ class CudaArena(runtime.DeviceArena):
     def copy_block(self, destination: Any, source: Any, nbytes: int) -> None:
         _extension().copy_buffer(destination, source, nbytes)
 
+    def backend_cached_size(self) -> int:
+        """Returns the bytes CUDA's pool keeps cached on the arena's device."""
+        return int(_extension().pool_cached_size(self.device_index))
+
 
 def _arena_statistics(context: Any) -> dict[str, int]:
-    """Returns ``total_allocated_size``, ``peak_allocated_size`` and ``reserved_size``
-    of ``context``'s arena, including a native arena not visible from Python."""
+    """Returns ``total_allocated_size``, ``peak_allocated_size``, ``reserved_size``
+    and ``held_size`` of ``context``'s arena, including a native arena not visible
+    from Python."""
     return dict(_extension().arena_statistics(context))
 
 

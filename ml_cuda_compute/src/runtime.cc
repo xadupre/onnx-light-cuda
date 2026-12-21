@@ -8,6 +8,7 @@
 
 #include <cuda_runtime_api.h>
 
+#include <cstdint>
 #include <cstdio>
 #include <stdexcept>
 #include <string>
@@ -84,6 +85,23 @@ void Free(int device_index, void *data) noexcept {
   if (status != cudaSuccess) {
     std::fprintf(stderr, "ml_cuda_compute: cudaFree failed: %s\n", cudaGetErrorString(status));
   }
+}
+
+std::size_t PoolCachedBytes(int device_index) noexcept {
+  int supported = 0;
+  cudaMemPool_t pool = nullptr;
+  std::uint64_t reserved = 0;
+  std::uint64_t used = 0;
+  if (cudaDeviceGetAttribute(&supported, cudaDevAttrMemoryPoolsSupported, device_index) !=
+          cudaSuccess ||
+      supported == 0 || cudaDeviceGetMemPool(&pool, device_index) != cudaSuccess ||
+      cudaMemPoolGetAttribute(pool, cudaMemPoolAttrReservedMemCurrent, &reserved) != cudaSuccess ||
+      cudaMemPoolGetAttribute(pool, cudaMemPoolAttrUsedMemCurrent, &used) != cudaSuccess) {
+    // Clears the sticky error so later calls report their own status.
+    cudaGetLastError();
+    return 0;
+  }
+  return reserved > used ? static_cast<std::size_t>(reserved - used) : 0;
 }
 
 DefaultStreamAllocation::DefaultStreamAllocation(int device_index, std::size_t bytes)

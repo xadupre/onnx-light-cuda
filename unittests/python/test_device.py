@@ -12,6 +12,7 @@ from onnx_light.onnx_py._onnxpykernels import runtime
 
 import onnx_light_cuda as olc
 from onnx_light_cuda._device import _arena_statistics
+from onnx_light_cuda._register import _extension
 
 
 class TestDeviceHelpers(ExtTestCase):
@@ -53,6 +54,22 @@ class TestDeviceHelpers(ExtTestCase):
                 )
                 self.assertEqualArray(values, olc.to_host(small))
                 del temporary
+
+    def test_held_size_includes_the_memory_cached_by_the_pool(self):
+        if olc.device_count() == 0:
+            self.skipTest("No CUDA device available")
+        large = np.zeros(1 << 20, dtype=np.float32)
+        for arena in (olc.CudaArena(), None):
+            with self.subTest(native=arena is None):
+                context = olc.make_runtime_context(arena=arena, register=False)
+                temporary = olc.to_device(context, large)
+                del temporary
+                # The arena gave the block back to CUDA; its pool may keep it.
+                statistics = _arena_statistics(context)
+                self.assertEqual(statistics["reserved_size"], 0)
+                self.assertEqual(statistics["held_size"], _extension().pool_cached_size(0))
+                if arena is not None:
+                    self.assertEqual(arena.held_size, statistics["held_size"])
 
     def test_to_device_requires_gpu_context(self):
         context = runtime.RuntimeContext(runtime.KernelContext(runtime.default_opset(18)))
