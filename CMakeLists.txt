@@ -30,11 +30,6 @@ if(NOT ONNX_LIGHT_CUDA_ONNX_LIGHT_VERSION)
   message(FATAL_ERROR "Missing onnx-light version pin in pyproject.toml")
 endif()
 
-# See onnx-light-cpu: keep empty gtest discovery executor arguments dropped.
-if(POLICY CMP0178)
-  cmake_policy(SET CMP0178 OLD)
-endif()
-
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 option(ONNX_LIGHT_CUDA_BUILD_TESTS "Build C++ unit tests." OFF)
@@ -365,7 +360,6 @@ if(ONNX_LIGHT_CUDA_BUILD_TESTS)
   set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
   set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
   FetchContent_MakeAvailable(googletest)
-  include(GoogleTest)
 
   # Precompiled headers speed up cold builds but are not cacheable by sccache/ccache,
   # so they are off by default when a compiler launcher is configured.
@@ -392,7 +386,8 @@ if(ONNX_LIGHT_CUDA_BUILD_TESTS)
       target_precompile_headers(${_name} PRIVATE
           <gtest/gtest.h> <cstddef> <cstdint> <stdexcept> <string> <vector>)
     endif()
-    gtest_discover_tests(${_name} DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT 60)
+    # Share CUDA initialization across the cases in each executable.
+    add_test(NAME ${_name} COMMAND ${_name})
   endfunction()
 
   file(GLOB _ml_cuda_compute_test_sources CONFIGURE_DEPENDS

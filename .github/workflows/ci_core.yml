@@ -99,12 +99,10 @@ jobs:
       - name: Run compute tests on the CPU
         run: ctest --test-dir "$GITHUB_WORKSPACE/build/cuda4cpu" --output-on-failure --no-tests=error
 
-      - name: Recheck the RMS reduction in reverse thread order
+      - name: Run compute tests in reverse thread order
         env:
           CUDA4CPU_SCHEDULE: reverse
-        run: >-
-          ctest --test-dir "$GITHUB_WORKSPACE/build/cuda4cpu" --output-on-failure
-          --no-tests=error -R '^RMSNormalization\.'
+        run: ctest --test-dir "$GITHUB_WORKSPACE/build/cuda4cpu" --output-on-failure --no-tests=error
 
   test_macos:
     name: Python without CUDA (macos-latest)
