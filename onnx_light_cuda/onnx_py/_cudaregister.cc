@@ -62,6 +62,12 @@ using ExportedBytes =
 using HostBytes = nb::ndarray<const std::uint8_t, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
 using MutableHostBytes = nb::ndarray<std::uint8_t, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
 
+template <typename Arena> void AddHeldSize(nb::dict &stats, const Arena &arena) {
+  if constexpr (requires { arena.HeldSize(); }) {
+    stats["held_size"] = arena.HeldSize();
+  }
+}
+
 } // namespace
 
 NB_MODULE(_cudaregister, m) {
@@ -158,9 +164,14 @@ NB_MODULE(_cudaregister, m) {
         stats["total_allocated_size"] = arena->TotalAllocatedSize();
         stats["peak_allocated_size"] = arena->PeakAllocatedSize();
         stats["reserved_size"] = arena->ReservedSize();
+        AddHeldSize(stats, *arena);
         return stats;
       },
       nb::arg("context"), "Returns the memory statistics of the context's DeviceArena.");
+
+  m.def("pool_cached_size", &ml_cuda_compute::PoolCachedBytes, nb::arg("device_index") = 0,
+        "Returns the bytes CUDA's memory pool keeps cached on ``device_index``, ``0`` without "
+        "a pool.");
 
   m.def(
       "allocate_buffer",

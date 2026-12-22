@@ -49,6 +49,12 @@ void *Allocate(int device_index, std::size_t bytes);
 /// ``stderr`` because this is called from destructors.
 void Free(int device_index, void *data) noexcept;
 
+/// Returns the bytes the memory pool of ``device_index`` keeps cached: memory
+/// reserved from the device but not handed out to any allocation. The pool is
+/// shared by every allocation on the device. Returns ``0`` when the device has
+/// no memory pool or the query fails. Never throws.
+std::size_t PoolCachedBytes(int device_index) noexcept;
+
 /// Owns memory ordered on the legacy default stream. Uses the CUDA device's
 /// memory pool when supported, otherwise uses synchronous allocation and free.
 class DefaultStreamAllocation {
