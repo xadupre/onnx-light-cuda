@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "onnx-light-cuda"
-version = "0.2.16"
+version = "0.3.0"
 description = "CUDA kernels (Abs) for onnx-light"
 readme = "README.md"
 license = "Apache-2.0"
