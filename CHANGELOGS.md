@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [0.2.16] – Unreleased
 
+### Changed
+
+- Migrated kernels and tests to the slot-based `RuntimeContext` API of onnx-light main ([xadupre/onnx-light#6306](https://github.com/xadupre/onnx-light/pull/6306)): inputs are read with `GetInput(node, i, rt)` instead of `rt.tensors()`.
+
 ### Added
 
 - `CudaArena` reports the memory CUDA's pool keeps cached through onnx-light's

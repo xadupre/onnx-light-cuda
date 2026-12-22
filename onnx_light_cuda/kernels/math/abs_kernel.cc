@@ -106,7 +106,7 @@ void AbsKernel::Run(RuntimeContext &rt) {
   const NodeProto &node = *node_;
   rt_ns::RequireInputCount(node, 1);
   rt_ns::RequireOutputCount(node, 1);
-  const Tensor &x = rt_ns::GetInput(node, 0, rt.tensors());
+  const Tensor &x = rt_ns::GetInput(node, 0, rt);
   if (!x.is_device_resident() || x.device() != rt.device()) {
     throw std::invalid_argument("onnx_light_cuda::AbsKernel: input '" + node.input(0) +
                                 "' must reside on " + sym_ns::DeviceName(rt.device()) + ".");
