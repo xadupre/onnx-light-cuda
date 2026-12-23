@@ -71,9 +71,9 @@ TEST(RMSNormalization, FusedResidualMatchesHostReference) {
   const auto dsum = AllocateFloats(size);
   const auto dmean = AllocateFloats(rows);
   const auto dinv = AllocateFloats(rows);
-  ml_cuda_compute::RMSNormalization(dx.get(), dscale.get(), dskip.get(), dbias.get(), dy.get(),
-                                    dsum.get(), dmean.get(), dinv.get(),
-                                    ml_cuda_compute::ScalarType::Float32, rows, width, epsilon);
+  ml_cuda_compute::RMSNormalization(
+      dx.get(), dscale.get(), dskip.get(), dbias.get(), dy.get(), dsum.get(), dmean.get(),
+      dinv.get(), ml_cuda_compute::ScalarType::Float32, rows, width, epsilon, false);
   ml_cuda_compute::Synchronize(kDevice);
 
   const auto y = Download<size>(dy);

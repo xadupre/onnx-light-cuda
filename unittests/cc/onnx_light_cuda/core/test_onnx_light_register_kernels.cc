@@ -27,7 +27,7 @@ namespace sym_ns = ONNX_LIGHT_NAMESPACE::core::symbolic;
 TEST(OnnxLightCudaRegisterKernels, InventoryListsAbs) {
   const std::vector<onnx_light_cuda::KernelRegistration> records =
       onnx_light_cuda::CollectRegisteredKernels();
-  ASSERT_EQ(records.size(), 47u);
+  ASSERT_EQ(records.size(), 50u);
   const onnx_light_cuda::KernelRegistration &abs = records[0];
   EXPECT_EQ(abs.domain, "ai.onnx");
   EXPECT_EQ(abs.op_type, "Abs");
@@ -38,25 +38,28 @@ TEST(OnnxLightCudaRegisterKernels, InventoryListsAbs) {
   EXPECT_FALSE(abs.until_version.has_value());
 }
 
-TEST(OnnxLightCudaRegisterKernels, InventoryListsCudaSwiGLU) {
+TEST(OnnxLightCudaRegisterKernels, InventoryListsCudaFusedOperators) {
   const auto records = onnx_light_cuda::CollectRegisteredKernels();
-  const auto kernel = std::find_if(records.begin(), records.end(), [](const auto &record) {
-    return record.domain == "onnx_light_cuda" && record.op_type == "SwiGLU";
-  });
-  ASSERT_NE(kernel, records.end());
-  EXPECT_EQ(kernel->since_version, 1);
+  for (const std::string op_type :
+       {"SwiGLU", "Attention", "RMSNormalization", "SkipSimplifiedLayerNormalization"}) {
+    const auto kernel = std::find_if(records.begin(), records.end(), [&](const auto &record) {
+      return record.domain == "onnx_light_cuda" && record.op_type == op_type;
+    });
+    ASSERT_NE(kernel, records.end()) << op_type;
+    EXPECT_EQ(kernel->since_version, 1) << op_type;
+  }
 }
 
 TEST(OnnxLightCudaRegisterKernels, InventoryFollowsRequestedDevice) {
   const auto records = onnx_light_cuda::CollectRegisteredKernels(sym_ns::MakeGPUDevice(3));
-  ASSERT_EQ(records.size(), 47u);
+  ASSERT_EQ(records.size(), 50u);
   for (const auto &record : records)
     EXPECT_EQ(record.device, sym_ns::MakeGPUDevice(3));
 }
 
 TEST(OnnxLightCudaRegisterKernels, RegisteredKernelNames) {
   const auto &names = onnx_light_cuda::RegisteredKernelNames();
-  ASSERT_EQ(names.size(), 47u);
+  ASSERT_EQ(names.size(), 50u);
   EXPECT_EQ(names[0], (std::pair<std::string, std::string>{"Abs", "onnx_light_cuda::Abs"}));
 }
 

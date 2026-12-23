@@ -30,7 +30,8 @@ __device__ float ResidualValue(const T *x, const T *skip, const T *bias, int64_t
 
 template <typename T>
 __global__ void RMSKernel(const T *x, const T *scale, const T *skip, const T *bias, T *y, T *sum,
-                          float *mean, float *inv_rms, int64_t rows, int64_t width, float epsilon) {
+                          float *mean, float *inv_rms, int64_t rows, int64_t width, float epsilon,
+                          bool round_normalized) {
   __shared__ float partial[kThreads];
   for (int64_t row = blockIdx.x; row < rows; row += gridDim.x) {
     float total = 0;
@@ -57,7 +58,7 @@ __global__ void RMSKernel(const T *x, const T *scale, const T *skip, const T *bi
       int64_t i = row * width + d;
       float normalized = ResidualValue(x, skip, bias, i, d) * inv;
       // ONNX RMSNormalization casts the normalized value back before scaling.
-      if (!skip && !bias)
+      if (round_normalized)
         normalized = static_cast<float>(Write<T>(normalized));
       y[i] = Write<T>(normalized * Read(scale, d));
     }
@@ -69,13 +70,13 @@ __global__ void RMSKernel(const T *x, const T *scale, const T *skip, const T *bi
 
 void RMSNormalization(const void *x, const void *scale, const void *skip, const void *bias, void *y,
                       void *sum, float *mean, float *inv_rms, ScalarType type, int64_t rows,
-                      int64_t width, float epsilon) {
+                      int64_t width, float epsilon, bool round_normalized) {
   if (!rows)
     return;
   DISPATCH((RMSKernel<<<static_cast<int>(std::min<int64_t>(rows, 4096)), kThreads>>>(
       static_cast<const T *>(x), static_cast<const T *>(scale), static_cast<const T *>(skip),
       static_cast<const T *>(bias), static_cast<T *>(y), static_cast<T *>(sum), mean, inv_rms, rows,
-      width, epsilon)));
+      width, epsilon, round_normalized)));
   detail::Check(cudaGetLastError(), "RMSNormalization");
 }
 

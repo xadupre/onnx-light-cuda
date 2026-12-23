@@ -147,6 +147,12 @@ __global__ void FusedAttentionKernel(const T *q, const T *k, const T *v, const v
     const int64_t q_row =
         heads_first ? (b * heads + h) * sequence + s : (b * sequence + s) * heads + h;
     const int64_t kv_head = h / (heads / kv_heads);
+    // The mask layout follows the scores, whose last dimension is total: the row
+    // offset is computed once and keys advance by the last stride.
+    const int last = mask_layout.rank - 1;
+    const bool row_mask = last >= 0 && mask_layout.dims[last] == total;
+    const int64_t mask_row = row_mask ? Offset(row * total, mask_layout) : 0;
+    const int64_t mask_step = row_mask ? mask_layout.strides[last] : 0;
     for (int64_t t = threadIdx.x; t < total; t += blockDim.x) {
       if (causal && t > s + total - sequence) {
         scores[t] = -INFINITY;
@@ -154,12 +160,13 @@ __global__ void FusedAttentionKernel(const T *q, const T *k, const T *v, const v
       }
       float dot = 0.f;
       const int64_t k_row = (b * kv_heads + kv_head) * total + t;
+#pragma unroll 8
       for (int64_t d = 0; d < width; ++d)
         dot += Read(q, q_row * width + d) * Read(k, k_row * width + d);
       dot *= scale;
-      const int64_t score_index = row * total + t;
       if (mask) {
-        const int64_t mi = Offset(score_index, mask_layout);
+        const int64_t mi =
+            row_mask ? mask_row + t * mask_step : Offset(row * total + t, mask_layout);
         dot += bool_mask ? (static_cast<const bool *>(mask)[mi] ? 0.f : -INFINITY)
                          : Read(static_cast<const T *>(mask), mi);
       }
@@ -197,19 +204,192 @@ __global__ void FusedAttentionKernel(const T *q, const T *k, const T *v, const v
         scores[t] /= sum;
     }
     __syncthreads();
-    for (int64_t d = threadIdx.x; d < value_width; d += blockDim.x) {
+    const int64_t output_row =
+        heads_first ? (b * heads + h) * sequence + s : (b * sequence + s) * heads + h;
+    const int64_t value_base = (b * kv_heads + kv_head) * total * value_width;
+    if (value_width <= blockDim.x) {
+      // Split the keys between thread groups so narrow heads still use the whole block.
+      const int64_t groups = blockDim.x / value_width;
+      const int64_t group = threadIdx.x / value_width, d = threadIdx.x % value_width;
       float value = 0.f;
-      if (sum != 0.f) {
-        for (int64_t t = 0; t < total; ++t) {
-          const int64_t value_row = (b * kv_heads + kv_head) * total + t;
-          value += scores[t] * Read(v, value_row * value_width + d);
-        }
+      if (group < groups && sum != 0.f) {
+#pragma unroll 8
+        for (int64_t t = group; t < total; t += groups)
+          value += scores[t] * Read(v, value_base + t * value_width + d);
       }
-      const int64_t output_row =
-          heads_first ? (b * heads + h) * sequence + s : (b * sequence + s) * heads + h;
-      y[output_row * value_width + d] = Write<T>(value);
+      partial[threadIdx.x] = value;
+      __syncthreads();
+      if (threadIdx.x < value_width) {
+        float reduced = 0.f;
+        for (int64_t g = 0; g < groups; ++g)
+          reduced += partial[g * value_width + threadIdx.x];
+        y[output_row * value_width + threadIdx.x] = Write<T>(reduced);
+      }
+    } else {
+      for (int64_t d = threadIdx.x; d < value_width; d += blockDim.x) {
+        float value = 0.f;
+        if (sum != 0.f) {
+          for (int64_t t = 0; t < total; ++t)
+            value += scores[t] * Read(v, value_base + t * value_width + d);
+        }
+        y[output_row * value_width + d] = Write<T>(value);
+      }
     }
     __syncthreads();
+  }
+}
+
+// One warp per query row keeps an online softmax in registers: no score storage
+// and no block barriers, which suits long prefills with narrow heads.
+constexpr int kWarpAttentionMinRows = 256;
+constexpr int kWarpAttentionWarps = 8;
+
+template <typename T, int W, bool kVector>
+__device__ __forceinline__ void LoadHeadRow(const T *row, float (&out)[W]) {
+  if constexpr (kVector && std::is_same_v<T, __half> && W % 8 == 0) {
+#pragma unroll
+    for (int i = 0; i < W / 8; ++i) {
+      const uint4 packed = reinterpret_cast<const uint4 *>(row)[i];
+      const __half2 *pairs = reinterpret_cast<const __half2 *>(&packed);
+#pragma unroll
+      for (int j = 0; j < 4; ++j) {
+        const float2 pair = __half22float2(pairs[j]);
+        out[8 * i + 2 * j] = pair.x;
+        out[8 * i + 2 * j + 1] = pair.y;
+      }
+    }
+  } else {
+#pragma unroll
+    for (int d = 0; d < W; ++d)
+      out[d] = Read(row, d);
+  }
+}
+
+template <typename T, int W, bool kVector>
+__global__ void WarpAttentionKernel(const T *q, const T *k, const T *v, const void *mask,
+                                    bool bool_mask, T *y, int64_t heads, int64_t kv_heads,
+                                    int64_t rows, int64_t sequence, int64_t total, float scale,
+                                    bool causal, bool heads_first, BroadcastLayout mask_layout) {
+  const int lane = threadIdx.x % 32;
+  const int64_t warps = int64_t(gridDim.x) * (blockDim.x / 32);
+  for (int64_t row = int64_t(blockIdx.x) * (blockDim.x / 32) + threadIdx.x / 32; row < rows;
+       row += warps) {
+    const int64_t b = row / (heads * sequence);
+    const int64_t h = (row / sequence) % heads;
+    const int64_t s = row % sequence;
+    const int64_t q_row =
+        heads_first ? (b * heads + h) * sequence + s : (b * sequence + s) * heads + h;
+    const int64_t kv_base = (b * kv_heads + h / (heads / kv_heads)) * total * W;
+    const int last = mask_layout.rank - 1;
+    const bool row_mask = last >= 0 && mask_layout.dims[last] == total;
+    const int64_t mask_row = row_mask ? Offset(row * total, mask_layout) : 0;
+    const int64_t mask_step = row_mask ? mask_layout.strides[last] : 0;
+    const int64_t visible = causal ? s + total - sequence + 1 : total;
+    float query[W], acc[W];
+#pragma unroll
+    for (int d = 0; d < W; ++d) {
+      query[d] = Read(q, q_row * W + d) * scale;
+      acc[d] = 0.f;
+    }
+    float largest = -INFINITY, sum = 0.f;
+    for (int64_t t = lane; t < visible; t += 32) {
+      float key[W], value[W];
+      LoadHeadRow<T, W, kVector>(k + kv_base + t * W, key);
+      LoadHeadRow<T, W, kVector>(v + kv_base + t * W, value);
+      float score = 0.f;
+#pragma unroll
+      for (int d = 0; d < W; ++d)
+        score += query[d] * key[d];
+      if (mask) {
+        const int64_t mi =
+            row_mask ? mask_row + t * mask_step : Offset(row * total + t, mask_layout);
+        score += bool_mask ? (static_cast<const bool *>(mask)[mi] ? 0.f : -INFINITY)
+                           : Read(static_cast<const T *>(mask), mi);
+      }
+      if (score == -INFINITY)
+        continue;
+      float probability = 1.f;
+      if (score > largest) {
+        // Rescales the running sums only when the maximum changes.
+        const float correction = expf(largest - score);
+        largest = score;
+        sum *= correction;
+#pragma unroll
+        for (int d = 0; d < W; ++d)
+          acc[d] *= correction;
+      } else {
+        probability = expf(score - largest);
+      }
+      sum += probability;
+#pragma unroll
+      for (int d = 0; d < W; ++d)
+        acc[d] += probability * value[d];
+    }
+#pragma unroll
+    for (int offset = 16; offset; offset /= 2) {
+      const float other_largest = __shfl_xor_sync(0xffffffff, largest, offset);
+      const float other_sum = __shfl_xor_sync(0xffffffff, sum, offset);
+      const float updated = fmaxf(largest, other_largest);
+      const float mine = updated == -INFINITY ? 0.f : expf(largest - updated);
+      const float theirs = updated == -INFINITY ? 0.f : expf(other_largest - updated);
+      largest = updated;
+      sum = sum * mine + other_sum * theirs;
+#pragma unroll
+      for (int d = 0; d < W; ++d)
+        acc[d] = acc[d] * mine + __shfl_xor_sync(0xffffffff, acc[d], offset) * theirs;
+    }
+    const int64_t output_row =
+        heads_first ? (b * heads + h) * sequence + s : (b * sequence + s) * heads + h;
+#pragma unroll
+    for (int d = 0; d < W; ++d) {
+      if (d % 32 == lane)
+        y[output_row * W + d] = Write<T>(sum > 0.f ? acc[d] / sum : 0.f);
+    }
+  }
+}
+
+template <int W>
+bool LaunchWarpAttention(const void *q, const void *k, const void *v, const void *mask,
+                         bool bool_mask, void *y, ScalarType type, int64_t heads, int64_t kv_heads,
+                         int64_t rows, int64_t sequence, int64_t total, float scale, bool causal,
+                         bool heads_first, BroadcastLayout mask_layout) {
+  const int blocks = static_cast<int>(
+      std::min<int64_t>((rows + kWarpAttentionWarps - 1) / kWarpAttentionWarps, 4096));
+  const bool vector = ((reinterpret_cast<std::uintptr_t>(k) | reinterpret_cast<std::uintptr_t>(v)) %
+                       alignof(uint4)) == 0;
+  if (vector) {
+    DISPATCH((WarpAttentionKernel<T, W, true><<<blocks, kWarpAttentionWarps * 32>>>(
+        static_cast<const T *>(q), static_cast<const T *>(k), static_cast<const T *>(v), mask,
+        bool_mask, static_cast<T *>(y), heads, kv_heads, rows, sequence, total, scale, causal,
+        heads_first, mask_layout)));
+  } else {
+    DISPATCH((WarpAttentionKernel<T, W, false><<<blocks, kWarpAttentionWarps * 32>>>(
+        static_cast<const T *>(q), static_cast<const T *>(k), static_cast<const T *>(v), mask,
+        bool_mask, static_cast<T *>(y), heads, kv_heads, rows, sequence, total, scale, causal,
+        heads_first, mask_layout)));
+  }
+  detail::Check(cudaGetLastError(), "Attention warp rows");
+  return true;
+}
+
+bool WarpAttention(const void *q, const void *k, const void *v, const void *mask, bool bool_mask,
+                   void *y, ScalarType type, int64_t heads, int64_t kv_heads, int64_t rows,
+                   int64_t sequence, int64_t total, int64_t width, int64_t value_width, float scale,
+                   bool causal, bool heads_first, BroadcastLayout mask_layout) {
+  if (rows < kWarpAttentionMinRows || width != value_width)
+    return false;
+  switch (width) {
+  case 8:
+    return LaunchWarpAttention<8>(q, k, v, mask, bool_mask, y, type, heads, kv_heads, rows,
+                                  sequence, total, scale, causal, heads_first, mask_layout);
+  case 16:
+    return LaunchWarpAttention<16>(q, k, v, mask, bool_mask, y, type, heads, kv_heads, rows,
+                                   sequence, total, scale, causal, heads_first, mask_layout);
+  case 32:
+    return LaunchWarpAttention<32>(q, k, v, mask, bool_mask, y, type, heads, kv_heads, rows,
+                                   sequence, total, scale, causal, heads_first, mask_layout);
+  default:
+    return false;
   }
 }
 
@@ -619,6 +799,9 @@ void Attention(const void *q, const void *k, const void *v, const void *mask, bo
     return;
   }
   if (UsesFusedAttention(total)) {
+    if (WarpAttention(q, k, v, mask, bool_mask, y, type, heads, kv_heads, rows, sequence, total,
+                      width, value_width, scale, causal, heads_first, mask_layout))
+      return;
     DISPATCH((FusedAttentionKernel<<<static_cast<int>(std::min<int64_t>(rows, 4096)), kThreads,
                                      static_cast<size_t>(total) * sizeof(float)>>>(
         static_cast<const T *>(q), static_cast<const T *>(k), static_cast<const T *>(v), mask,

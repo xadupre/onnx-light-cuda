@@ -10,6 +10,20 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- `optimize_model_for_cuda` fuses decomposed RMS normalizations (with an
+  optional residual `Add`), float-upcast SwiGLU activations and attentions with
+  a concatenated (optionally GQA-repeated) KV cache into `onnx_light_cuda`
+  `RMSNormalization`, `SkipSimplifiedLayerNormalization`, `SwiGLU` and
+  `Attention` nodes (new `kv_repeats` attribute), and removes `Identity` nodes
+  producing graph outputs. This removes about half of the kernel launches per
+  decode step of a small Qwen2 model.
+- CUDA attention with at most 8192 keys runs one warp per query row with an
+  online softmax when there are at least 256 query rows and K/V head widths of
+  8, 16 or 32 (16-byte loads for aligned FP16). The single-block kernel splits
+  its probability-value product across the block and computes the mask row
+  offset once. A 1024-token prefill of a small Qwen2 model drops from 1.48 ms
+  to 0.78 ms.
+
 - `CudaArena` reports the memory CUDA's pool keeps cached through onnx-light's
   `DeviceArena::HeldSize()` (Python `held_size`, `backend_cached_size()`), so
   arena capacity is read the same way on CPU and CUDA.
