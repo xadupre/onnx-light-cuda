@@ -60,6 +60,20 @@ void RegisterTransformerKernels(sym::Device device) {
                      return std::make_unique<TransformerKernel>(node, ctx);
                    });
   }
+  // Fused replacements of decomposed subgraphs, see optimize_model_for_cuda.
+  for (const char *name : {"Attention", "RMSNormalization", "SkipSimplifiedLayerNormalization"}) {
+    KernelRegistration info;
+    info.domain = "onnx_light_cuda";
+    info.op_type = name;
+    info.since_version = 1;
+    info.device = device;
+    info.kernel_name = "onnx_light_cuda::" + std::string(name);
+    info.types = {DataType::FLOAT, DataType::FLOAT16, DataType::BFLOAT16};
+    RegisterKernel(std::move(info),
+                   [](const NodeProto &node, rt::RuntimeContext &, const rt::KernelContext &ctx) {
+                     return std::make_unique<TransformerKernel>(node, ctx);
+                   });
+  }
   KernelRegistration transposed_matmul;
   transposed_matmul.domain = "onnx_light_cuda";
   transposed_matmul.op_type = "MatMulTransposedB";

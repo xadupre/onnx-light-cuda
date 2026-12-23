@@ -871,6 +871,61 @@ class TestTransformer(unittest.TestCase):
                     expected = probs @ values
                     self.close(y, layout(expected), dtype)
 
+    def test_warp_attention_for_many_narrow_rows(self):
+        rng = np.random.default_rng(7)
+        batch, heads, kh, seq, past = 2, 4, 2, 40, 5
+        for dtype in DTYPES:
+            for width, hf, mask_kind in (
+                (8, True, "bool"),
+                (16, False, "additive"),
+                (32, True, "additive"),
+            ):
+                with self.subTest(dtype=dtype, width=width, heads_first=hf, mask=mask_kind):
+                    q, k, v = (
+                        rng.normal(size=(batch, n, seq, width)).astype(dtype)
+                        for n in (heads, kh, kh)
+                    )
+                    pk, pv = (
+                        rng.normal(size=(batch, kh, past, width)).astype(dtype) for _ in "kv"
+                    )
+                    mask = rng.random((batch, 1, seq, seq + past)) < 0.8
+                    # The first query row sees no key once combined with causality.
+                    mask[:, :, 0] = False
+                    if mask_kind == "additive":
+                        mask = np.where(mask, 0, -np.inf).astype(dtype)
+
+                    def layout(x):
+                        return x if hf else x.transpose(0, 2, 1, 3).reshape(batch, seq, -1)
+
+                    (y,) = self.run_op(
+                        "Attention",
+                        {
+                            "q": layout(q),
+                            "k": layout(k),
+                            "v": layout(v),
+                            "mask": mask,
+                            "pk": pk,
+                            "pv": pv,
+                        },
+                        q_num_heads=heads,
+                        kv_num_heads=kh,
+                        is_causal=1,
+                    )
+                    keys = np.repeat(np.concatenate((pk, k), 2).astype(np.float32), 2, axis=1)
+                    values = np.repeat(np.concatenate((pv, v), 2).astype(np.float32), 2, axis=1)
+                    scores = q.astype(np.float32) @ keys.swapaxes(-1, -2) / np.sqrt(width)
+                    allowed = np.arange(seq + past)[None, :] <= np.arange(seq)[:, None] + past
+                    if mask_kind == "bool":
+                        scores = np.where(mask & allowed, scores, -np.inf)
+                    else:
+                        scores = np.where(allowed, scores + mask.astype(np.float32), -np.inf)
+                    maximum = np.max(scores, axis=-1, keepdims=True)
+                    scores = np.exp(scores - np.where(np.isfinite(maximum), maximum, 0))
+                    denominator = scores.sum(axis=-1, keepdims=True)
+                    expected = scores / np.where(denominator == 0, 1, denominator) @ values
+                    self.assertTrue(np.all(expected[:, :, 0] == 0))
+                    self.close(y, layout(expected), dtype)
+
     def test_split_fp16_decode_with_gqa_and_masked_splits(self):
         rng = np.random.default_rng(42)
         heads, kv_heads, past, width = 4, 2, 1025, 128

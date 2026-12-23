@@ -31,6 +31,17 @@ void TransformerKernel::RunAttention(rt::RuntimeContext &ctx) {
               v.shape[hf ? 2 : 1] == current && (hf ? k.shape[3] : k.shape[2] / kh) == width &&
               (!hf || v.shape[1] == kh),
           "Attention Q/K/V shapes mismatch.");
+  // The fused operator replaces K/V heads repeated with Unsqueeze/Tile/Reshape
+  // to [0, heads, -1, width]; kv_repeated_shape holds heads, key and value widths.
+  const int64_t repeats = rt::GetAttributeIntOrDefault(*node_, "kv_repeats", 0);
+  if (repeats) {
+    Require(node_->domain() == "onnx_light_cuda", "kv_repeats is an onnx_light_cuda attribute.");
+    const std::vector<int64_t> repeated =
+        rt::GetAttributeIntsOrDefault(*node_, "kv_repeated_shape", {});
+    Require(hf && repeated.size() == 3 && repeated[0] == kh * repeats && repeated[1] == width &&
+                repeated[2] == vw && (heads == repeated[0] || repeated[0] == 1),
+            "Attention query heads must match the repeated K/V heads.");
+  }
   const Tensor *pk = Optional(ctx, 4), *pv = Optional(ctx, 5), *mask = Optional(ctx, 3);
   Require((pk == nullptr) == (pv == nullptr), "Attention requires both past caches.");
   int64_t past = 0;
