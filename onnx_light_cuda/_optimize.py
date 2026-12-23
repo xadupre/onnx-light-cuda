@@ -446,10 +446,10 @@ def _fuse_upcast_swiglu(rw):
 def _repeated_cache(rw, name):
     """Matches ``Concat(past, current)`` optionally repeated by ``Unsqueeze/Tile/Reshape``.
 
-    Returns the concat node, the repeat count, the reshape target shape and
-    the matched repeat nodes.
+    Returns the concat node, the repeat count, the reshape target shape (empty
+    without repetition) and the matched repeat nodes.
     """
-    repeats, matched, shape = 0, [], None
+    repeats, matched, shape = 0, [], []
     reshape = rw.node(name, "Reshape", 2)
     if reshape is not None:
         if not rw.exclusive(name):
@@ -588,7 +588,7 @@ def _fuse_attention(rw):
         mask, extra, (scale, query, keys, values, nodes) = found
         matched += extra + nodes
         key_cache, value_cache = keys[0], values[0]
-        attributes = {"scale": scale}
+        attributes: dict[str, object] = {"scale": scale}
         if keys[1]:
             # The kernel checks the reshape target at runtime: a mismatch would
             # mean the decomposed graph regrouped heads instead of repeating them.
