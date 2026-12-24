@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- Fixed the CUDA tests to compile with the nameless `Tensor` API of onnx-light ([#82](https://github.com/xadupre/onnx-light-cuda/pull/82)).
 - Migrated kernels and tests to the slot-based `RuntimeContext` API of onnx-light main ([xadupre/onnx-light#6306](https://github.com/xadupre/onnx-light/pull/6306)): inputs are read with `GetInput(node, i, rt)` instead of `rt.tensors()`.
 
 ### Added
