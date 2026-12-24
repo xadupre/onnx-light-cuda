@@ -104,7 +104,7 @@ class TestDeviceHelpers(ExtTestCase):
 
     def test_to_host_requires_device_tensor(self):
         x = np.array([-1.0], dtype=np.float32)
-        tensor = runtime.tensor_from_numpy("x", 1, [1], x.view(np.uint8), copy=True)
+        tensor = runtime.tensor_from_numpy(1, [1], x.view(np.uint8), copy=True)
         with self.assertRaises(ValueError):
             olc.to_host(tensor)
 

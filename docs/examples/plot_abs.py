@@ -32,7 +32,7 @@ else:
     x = np.array([-1.5, 2.0, -3.25, 0.0], dtype=np.float32)
     context = olc.make_runtime_context(device_index=0)
     olc.set_kernel_usage_recording(context, True)
-    context.put("x", olc.to_device(context, x, "x"), "input")
+    context.put("x", olc.to_device(context, x), "input")
     runtime.RuntimeSession(model).run(context)
     y = olc.to_host(context.get("y"))
     print("input :", x)

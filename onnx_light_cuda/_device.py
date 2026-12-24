@@ -124,12 +124,11 @@ def make_runtime_context(
     return context
 
 
-def to_device(context: Any, array: Any, name: str = "") -> Any:
+def to_device(context: Any, array: Any) -> Any:
     """Copies a NumPy array into a tensor allocated from ``context``'s arena.
 
     :param context: ``RuntimeContext`` targeting a GPU with a device arena
     :param array: NumPy array (``ml_dtypes.bfloat16`` is supported)
-    :param name: tensor name
     :return: onnx-light ``Tensor`` resident on the context's GPU
     """
     array = np.asarray(array)
@@ -139,7 +138,6 @@ def to_device(context: Any, array: Any, name: str = "") -> Any:
         np.ascontiguousarray(array).reshape(-1).view(np.uint8),
         data_type,
         list(array.shape),
-        name,
     )
 
 

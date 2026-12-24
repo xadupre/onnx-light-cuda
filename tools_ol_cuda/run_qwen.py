@@ -34,7 +34,7 @@ def run(model_path, sequence_length=4, steps=2):
         tensor = (
             runtime.tensor_from_proto(initializer)
             if initializer.data_type == 7
-            else olc.to_device(context, array, initializer.name)
+            else olc.to_device(context, array)
         )
         context.put(initializer.name, tensor, "initializer")
     session = runtime.RuntimeSession(model)
@@ -43,7 +43,7 @@ def run(model_path, sequence_length=4, steps=2):
             dims = value.type.tensor_type.shape.dim
             dtype = tensor_dtype_to_np_dtype(value.type.tensor_type.elem_type)
             array = np.empty((1, dims[1].dim_value, 0, dims[3].dim_value), dtype=dtype)
-            context.put(value.name, olc.to_device(context, array, value.name), "input")
+            context.put(value.name, olc.to_device(context, array), "input")
     past = 0
     tokens = np.arange(1, sequence_length + 1, dtype=np.int64)[None, :]
     for step in range(steps):
@@ -54,7 +54,7 @@ def run(model_path, sequence_length=4, steps=2):
             "attention_mask": np.ones((1, past + length), dtype=np.int64),
         }
         for name, array in feeds.items():
-            context.put(name, olc.to_device(context, array, name), "input")
+            context.put(name, olc.to_device(context, array), "input")
         session.run(context)
         for value in model.graph.output:
             if context.get(value.name).device != "GPU0":

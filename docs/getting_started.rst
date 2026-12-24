@@ -58,7 +58,7 @@ Run a model
     )
     context = olc.make_runtime_context(device_index=0)
     x = np.array([-1, 2, -3], dtype=np.float32)
-    context.put("x", olc.to_device(context, x, "x"), "input")
+    context.put("x", olc.to_device(context, x), "input")
     runtime.RuntimeSession(model).run(context)
     print(olc.to_host(context.get("y")))  # [1. 2. 3.]
 

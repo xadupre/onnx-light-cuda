@@ -33,7 +33,7 @@ model2 = parser.parse_model(
 if HAS_CUDA:
     x = np.linspace(-2.0, 2.0, 5, dtype=np.float32)
     context1 = olc.make_runtime_context(device_index=0)
-    context1.put("x", olc.to_device(context1, x, "x"), "input")
+    context1.put("x", olc.to_device(context1, x), "input")
     runtime.RuntimeSession(model1).run(context1)
 
 # %%

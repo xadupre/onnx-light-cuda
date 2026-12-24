@@ -205,7 +205,7 @@ NB_MODULE(_cudaregister, m) {
   m.def(
       "to_device",
       [](rt_ns::RuntimeContext &context, HostBytes data, std::int32_t data_type,
-         std::vector<std::int64_t> shape, std::string name) {
+         std::vector<std::int64_t> shape) {
         rt_ns::Tensor host =
             rt_ns::MakeOutputTensor(data_type, rt_ns::Shape(shape), data.size(), nullptr);
         if (host.size_bytes() != data.size()) {
@@ -214,11 +214,9 @@ NB_MODULE(_cudaregister, m) {
         if (data.size() != 0) {
           std::memcpy(host.mutable_bytes(), data.data(), data.size());
         }
-        host.name = std::move(name);
         return onnx_light_cuda::CopyToDevice(context, host);
       },
       nb::arg("context"), nb::arg("data"), nb::arg("data_type"), nb::arg("shape"),
-      nb::arg("name") = "",
       "Copies host bytes into a new tensor allocated from the context's DeviceArena.");
 
   m.def(

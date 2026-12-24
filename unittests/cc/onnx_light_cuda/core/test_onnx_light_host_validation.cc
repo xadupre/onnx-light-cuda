@@ -21,7 +21,7 @@ namespace rt_ns = ONNX_LIGHT_NAMESPACE::core::runtime;
 namespace sym_ns = ONNX_LIGHT_NAMESPACE::core::symbolic;
 
 rt_ns::Tensor HostTensor() {
-  return rt_ns::Tensor::FromFloat("x", {2}, std::vector<float>{-1.0f, 1.0f});
+  return rt_ns::Tensor::FromFloat({2}, std::vector<float>{-1.0f, 1.0f});
 }
 
 TEST(OnnxLightCudaHostValidation, ArenaRequiresGpuDevice) {
