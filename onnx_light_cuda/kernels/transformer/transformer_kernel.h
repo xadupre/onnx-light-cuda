@@ -168,6 +168,15 @@ public:
     set_node(node);
   }
 
+  /// Allows in-place execution for the element-wise unary operators, whose
+  /// threads read ``x[i]`` before writing ``y[i]``.
+  bool MayRunInPlace(int /*input_index*/, int output_index) const noexcept override {
+    if (output_index != 0)
+      return false;
+    const std::string &op = node_->op_type();
+    return op == "Sqrt" || op == "Cos" || op == "Sin" || op == "Neg" || op == "Sigmoid";
+  }
+
   void Run(rt::RuntimeContext &ctx) override {
     const std::string &op = node_->op_type();
     if (!sym::IsGPU(ctx.device()))

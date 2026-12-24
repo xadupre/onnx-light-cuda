@@ -37,6 +37,12 @@ public:
   /// the context's ``DeviceArena`` and launches the CUDA kernel.
   void Run(ONNX_LIGHT_NAMESPACE::core::runtime::RuntimeContext &rt) override;
 
+  /// Allows the runtime to hand a released input buffer to the output: each
+  /// thread reads ``x[i]`` before writing ``y[i]``.
+  bool MayRunInPlace(int /*input_index*/, int output_index) const noexcept override {
+    return output_index == 0;
+  }
+
   /// Writes ``|x|`` into ``output``. Both tensors must reside on the same GPU
   /// and share ``data_type``, ``shape`` and byte size. ``output`` may alias
   /// ``x``. The launch is asynchronous on the legacy default stream.
