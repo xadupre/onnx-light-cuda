@@ -94,12 +94,13 @@ public:
     set_node(node);
   }
 
-  /// Allows the runtime to hand a released input buffer to the output: an
-  /// operand as large as the output has its layout, and each thread reads
-  /// ``a[i]`` and ``b[i]`` before writing ``y[i]``. The size check of the
-  /// runtime rejects broadcast operands.
-  bool MayRunInPlace(int /*input_index*/, int output_index) const noexcept override {
-    return output_index == 0;
+  /// Allows reuse only for donor classes with the output's element width.
+  /// The runtime's exact-byte-size check then rejects broadcast operands,
+  /// and each thread reads its operands before writing its output element.
+  /// Conservatively excludes comparisons and Pow's potentially mixed-type RHS.
+  bool MayRunInPlace(int input_index, int output_index) const noexcept override {
+    return output_index == 0 && !compute::IsComparison(spec_.op) &&
+           (spec_.op != BinaryOp::Pow || input_index == 0);
   }
 
   void Run(rt::RuntimeContext &ctx) override {
