@@ -206,7 +206,7 @@ TEST_F(OnnxLightCudaAbsKernel, ElementwiseKernelsReuseReleasedInputsInPlace) {
                                                              .device_arena = arena});
       onnx_light_cuda::RegisterAllKernelsForSession(ctx);
       rt_ns::RuntimeSession session(ctx.GetExecutionPlan(graph));
-      rt_ns::Tensor host = rt_ns::Tensor::FromFloat("x", {5}, values);
+      rt_ns::Tensor host = rt_ns::Tensor::FromFloat({5}, values);
       ctx.Put("x", onnx_light_cuda::CopyToDevice(ctx, host));
       arena->ResetPeak();
       session.Run(ctx);
