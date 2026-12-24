@@ -182,7 +182,6 @@ rt_ns::Tensor CopyToDevice(rt_ns::RuntimeContext &ctx, const rt_ns::Tensor &host
   }
   rt_ns::Tensor device_tensor =
       ctx.MakeTemporaryTensor(host.data_type, host.shape, host.size_bytes());
-  device_tensor.name = host.name;
   if (host.size_bytes() != 0) {
     ml_cuda_compute::Copy(device_index, device_tensor.device_data(), host.bytes(),
                           host.size_bytes(), ml_cuda_compute::CopyKind::kHostToDevice);
@@ -197,7 +196,6 @@ rt_ns::Tensor CopyToHost(const rt_ns::Tensor &device_tensor) {
   const int device_index = RequireGPUIndex(device_tensor.device(), "CopyToHost");
   rt_ns::Tensor host = rt_ns::MakeOutputTensor(device_tensor.data_type, device_tensor.shape,
                                                device_tensor.size_bytes(), nullptr);
-  host.name = device_tensor.name;
   if (device_tensor.size_bytes() != 0) {
     ml_cuda_compute::Copy(device_index, host.mutable_bytes(), device_tensor.device_data(),
                           device_tensor.size_bytes(), ml_cuda_compute::CopyKind::kDeviceToHost);

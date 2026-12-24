@@ -33,7 +33,7 @@ model = parser.parse_model(
 
 if HAS_CUDA:
     x = torch.tensor([-1.5, 2.0, -3.25, 0.0], device="cuda:0")
-    x_ol = runtime.Tensor.from_dlpack(x, "x")
+    x_ol = runtime.Tensor.from_dlpack(x)
     print("input on", x_ol.device, "shape", x_ol.shape)
 
     context = olc.make_runtime_context(device_index=0)

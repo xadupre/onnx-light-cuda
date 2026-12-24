@@ -205,11 +205,11 @@ class TestModelOptimization(unittest.TestCase):
                         value = (
                             runtime.tensor_from_proto(tensor)
                             if array.dtype == np.int64
-                            else olc.to_device(context, array, tensor.name)
+                            else olc.to_device(context, array)
                         )
                         context.put(tensor.name, value, "initializer")
                     for name, array in feeds.items():
-                        context.put(name, olc.to_device(context, array, name), "input")
+                        context.put(name, olc.to_device(context, array), "input")
                     runtime.RuntimeSession(candidate).run(context)
                     results.append(
                         [olc.to_host(context.get(v.name)) for v in candidate.graph.output]

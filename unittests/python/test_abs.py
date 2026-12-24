@@ -43,7 +43,7 @@ def _abs_model(dtype):
 class TestAbs(ExtTestCase):
     def _run(self, context, model, x):
         session = runtime.RuntimeSession(model)
-        context.put("x", olc.to_device(context, x, "x"), "input")
+        context.put("x", olc.to_device(context, x), "input")
         session.run(context)
         y = context.get("y")
         self.assertEqual(y.device, "GPU0")
@@ -96,7 +96,7 @@ class TestAbs(ExtTestCase):
     def test_device_output_feeds_another_context(self):
         x = np.array([-2.0, 0.5, -1.0], dtype=np.float32)
         first = olc.make_runtime_context()
-        first.put("x", olc.to_device(first, x, "x"), "input")
+        first.put("x", olc.to_device(first, x), "input")
         runtime.RuntimeSession(_abs_model(np.float32)).run(first)
         second = olc.make_runtime_context()
         second.put("x", first.get("y"), "input")
@@ -111,7 +111,7 @@ class TestAbsTorch(ExtTestCase):
     def test_torch_tensors_in_and_out_without_copy(self):
         x = torch.tensor([-1.5, 2.0, -3.25, 0.0], device="cuda:0")
         context = olc.make_runtime_context()
-        context.put("x", runtime.Tensor.from_dlpack(x, "x"), "input")
+        context.put("x", runtime.Tensor.from_dlpack(x), "input")
         runtime.RuntimeSession(_abs_model(np.float32)).run(context)
         self.assertEqual(context.get("x").device, "GPU0")
         y = torch.from_dlpack(context.get("y"))

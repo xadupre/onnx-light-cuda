@@ -59,7 +59,6 @@ protected:
     if (!values.empty()) {
       std::copy(values.begin(), values.end(), reinterpret_cast<T *>(host.mutable_bytes()));
     }
-    host.name = "x";
     return onnx_light_cuda::CopyToDevice(*ctx_, host);
   }
 
@@ -167,7 +166,7 @@ TEST_F(OnnxLightCudaAbsKernel, RejectsUnsupportedType) {
 
 TEST_F(OnnxLightCudaAbsKernel, RejectsHostInput) {
   onnx_light_cuda::AbsKernel kernel(rt_ns::KernelContext(rt_ns::DefaultOpset(18)));
-  rt_ns::Tensor x = rt_ns::Tensor::FromFloat("x", {2}, std::vector<float>{-1.0f, 1.0f});
+  rt_ns::Tensor x = rt_ns::Tensor::FromFloat({2}, std::vector<float>{-1.0f, 1.0f});
   rt_ns::Tensor y = ctx_->MakeTemporaryTensor(x.data_type, x.shape, x.size_bytes());
   EXPECT_THROW(kernel(x, y), std::invalid_argument);
   EXPECT_THROW(kernel(y, x), std::invalid_argument);

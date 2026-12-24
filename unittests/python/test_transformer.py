@@ -54,7 +54,7 @@ class TestTransformer(unittest.TestCase):
             tensor = (
                 runtime.tensor_from_proto(numpy_helper.from_array(array, name))
                 if name in host
-                else olc.to_device(context, array, name)
+                else olc.to_device(context, array)
             )
             context.put(name, tensor, "input")
         # Declaring outputs keeps their storage live after the execution plan.
@@ -432,7 +432,7 @@ class TestTransformer(unittest.TestCase):
             with self.subTest(native=arena is None):
                 context = olc.make_runtime_context(arena=arena)
                 for name, array in feeds.items():
-                    context.put(name, olc.to_device(context, array, name), "input")
+                    context.put(name, olc.to_device(context, array), "input")
                 session = runtime.RuntimeSession(model)
                 if arena is not None:
                     with self.assertRaisesRegex(ValueError, "zero divisor"):
@@ -443,9 +443,7 @@ class TestTransformer(unittest.TestCase):
                     olc.synchronize()
                 # Reported errors are cleared.
                 olc.synchronize()
-                context.put(
-                    "i", olc.to_device(context, np.array([2], dtype=np.int64), "i"), "input"
-                )
+                context.put("i", olc.to_device(context, np.array([2], dtype=np.int64)), "input")
                 session.run(context)
                 with self.assertRaisesRegex(ValueError, "zero divisor"):
                     olc.to_host(context.get("q"))
@@ -453,7 +451,7 @@ class TestTransformer(unittest.TestCase):
                 # An error in one context is reported when reading another one.
                 session.run(context)
                 other = olc.make_runtime_context()
-                clean = olc.to_device(other, np.ones(2, dtype=np.float32), "clean")
+                clean = olc.to_device(other, np.ones(2, dtype=np.float32))
                 with self.assertRaisesRegex(ValueError, "zero divisor"):
                     olc.to_host(clean)
                 olc.synchronize()

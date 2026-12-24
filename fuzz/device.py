@@ -221,7 +221,7 @@ def run(nodes, arrays, controls, *, gpu, domain=""):
         context = runtime.RuntimeContext(runtime.KernelContext(runtime.default_opset(OPSET)))
     for i, (name, array) in enumerate(zip(names, arrays, strict=True)):
         tensor = (
-            cuda.to_device(context, array, name)
+            cuda.to_device(context, array)
             if gpu and i not in controls
             else runtime.tensor_from_proto(numpy_helper.from_array(array, name))
         )
