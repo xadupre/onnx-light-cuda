@@ -4,6 +4,7 @@
 
 """Tests for CUDA-specific model graph rewrites."""
 
+import importlib.util
 import unittest
 
 import numpy as np
@@ -12,6 +13,12 @@ from onnx_light.onnx_lib import helper, numpy_helper
 import onnx_light_cuda as olc
 
 FLOAT16 = 10
+
+
+def _has_cuda_device():
+    if importlib.util.find_spec("onnx_light_cuda.onnx_py._cudaregister") is None:
+        return False
+    return olc.device_count() > 0
 
 
 def decoder_block(residual_shape=(1, 3, 8), shared=()):
@@ -182,7 +189,7 @@ class TestModelOptimization(unittest.TestCase):
         )
         self.assertEqual(list(norm.output), ["norm"])
 
-    @unittest.skipIf(olc.device_count() == 0, "No CUDA device available.")
+    @unittest.skipUnless(_has_cuda_device(), "No CUDA device available.")
     def test_fused_decoder_block_matches_decomposed_graph(self):
         from onnx_light.onnx_py._onnxpykernels import runtime
 
