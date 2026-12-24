@@ -94,6 +94,14 @@ public:
     set_node(node);
   }
 
+  /// Allows the runtime to hand a released input buffer to the output: an
+  /// operand as large as the output has its layout, and each thread reads
+  /// ``a[i]`` and ``b[i]`` before writing ``y[i]``. The size check of the
+  /// runtime rejects broadcast operands.
+  bool MayRunInPlace(int /*input_index*/, int output_index) const noexcept override {
+    return output_index == 0;
+  }
+
   void Run(rt::RuntimeContext &ctx) override {
     const NodeProto &node = *node_;
     const int64_t opset = ctx_.opset.version;

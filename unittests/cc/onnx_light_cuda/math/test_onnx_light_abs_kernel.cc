@@ -8,6 +8,7 @@
 #include "onnx_light_cuda/memory/cuda_arena.h"
 
 #include "ml_cuda_compute/runtime.h"
+#include "onnx_core/compute/inplace_reuse_types.h"
 #include "onnx_core/runtime/kernels/kernel_dispatch_table.h"
 #include "onnx_core/runtime/runtime_context.h"
 #include "onnx_core/runtime/runtime_session.h"
@@ -171,6 +172,50 @@ TEST_F(OnnxLightCudaAbsKernel, RejectsHostInput) {
   rt_ns::Tensor y = ctx_->MakeTemporaryTensor(x.data_type, x.shape, x.size_bytes());
   EXPECT_THROW(kernel(x, y), std::invalid_argument);
   EXPECT_THROW(kernel(y, x), std::invalid_argument);
+}
+
+TEST_F(OnnxLightCudaAbsKernel, ElementwiseKernelsReuseReleasedInputsInPlace) {
+  struct Case {
+    const char *op_type;
+    std::vector<std::string> inputs;
+    std::vector<float> expected;
+  };
+  const std::vector<float> values = {-1.0f, 2.0f, -3.5f, 0.25f, -8.0f};
+  const std::vector<Case> cases = {
+      {"Abs", {"t"}, {1.0f, 2.0f, 3.5f, 0.25f, 8.0f}},
+      {"Neg", {"t"}, {-1.0f, -2.0f, -3.5f, -0.25f, -8.0f}},
+      {"Add", {"x", "t"}, {0.0f, 4.0f, 0.0f, 0.5f, 0.0f}},
+  };
+  for (const Case &c : cases) {
+    for (const bool in_place : {false, true}) {
+      SCOPED_TRACE(std::string(c.op_type) + (in_place ? " in place" : " separate"));
+      GraphProto graph;
+      graph.add_input()->set_name("x");
+      graph.add_output()->set_name("y");
+      graph.add_node("Abs", {"x"}, {"t"});
+      auto &node = graph.add_node(c.op_type, c.inputs, {"y"});
+      if (in_place) {
+        const auto donor = c.inputs.size() - 1;
+        node.add_metadata(ONNX_LIGHT_NAMESPACE::core::compute::kInPlaceReuseMetadataKey,
+                          "0:" + std::to_string(donor) + ":equal");
+        node.add_metadata(ONNX_LIGHT_NAMESPACE::core::compute::kReleaseAfterMetadataKey, "t");
+      }
+      auto arena = std::make_shared<onnx_light_cuda::CudaArena>(sym_ns::Device::kGPU0);
+      rt_ns::RuntimeContext ctx(rt_ns::KernelContext(rt_ns::DefaultOpset(18)),
+                                rt_ns::RuntimeContextOptions{.release_intermediates = true,
+                                                             .device = sym_ns::Device::kGPU0,
+                                                             .device_arena = arena});
+      onnx_light_cuda::RegisterAllKernelsForSession(ctx);
+      rt_ns::RuntimeSession session(ctx.GetExecutionPlan(graph));
+      rt_ns::Tensor host = rt_ns::Tensor::FromFloat("x", {5}, values);
+      ctx.Put("x", onnx_light_cuda::CopyToDevice(ctx, host));
+      arena->ResetPeak();
+      session.Run(ctx);
+      EXPECT_EQ(ToHost<float>(ctx.Get("y")), c.expected);
+      // x and t stay live while y is produced, unless y takes the buffer of t.
+      EXPECT_EQ(arena->PeakAllocatedSize(), (in_place ? 2u : 3u) * values.size() * sizeof(float));
+    }
+  }
 }
 
 TEST_F(OnnxLightCudaAbsKernel, GlobalRegistrationCoversVisibleDevices) {
