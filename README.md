@@ -38,7 +38,7 @@ Prerequisites:
 
 - CUDA toolkit ≥ 12 (`nvcc`) and an NVIDIA driver to run the kernels
 - C++20 compiler, CMake ≥ 3.24, Python ≥ 3.12
-- onnx-light 0.2.16 built from a sibling checkout (`../onnx-light`) or selected by `PYTHONPATH`
+- onnx-light 0.3.0 built from a sibling checkout (`../onnx-light`) or selected by `PYTHONPATH`
 
 ```bash
 python setup.py build_ext --inplace --cpp-tests --onnx-light-source
