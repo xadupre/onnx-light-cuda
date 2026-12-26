@@ -2,7 +2,13 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## [0.3.0] – Unreleased
+## [0.3.1] – 2026-12-26
+
+### Changed
+
+- Require onnx-light 0.3.1 and bump the package version to 0.3.1.
+
+## [0.3.0] – 2026-12-25
 
 ### Changed
 
