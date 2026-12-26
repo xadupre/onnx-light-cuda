@@ -517,7 +517,7 @@ class BuildExt(Command):
 
 setup(
     name="onnx-light-cuda",
-    version="0.3.0",
+    version="0.3.1",
     packages=["onnx_light_cuda"],
     distclass=NoConfigDistribution,
     cmdclass={"build_ext": BuildExt},

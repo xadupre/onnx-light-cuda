@@ -5,7 +5,7 @@ Requirements
 ------------
 
 * a CUDA toolkit (``nvcc``), 12.x or 13.x,
-* `onnx-light 0.3.0 <https://github.com/xadupre/onnx-light/releases/tag/0.3.0>`_, installed or built
+* `onnx-light 0.3.1 <https://github.com/xadupre/onnx-light/releases/tag/0.3.1>`_, installed or built
   from source,
 * CMake 3.24 or newer and a C++17 compiler.
 

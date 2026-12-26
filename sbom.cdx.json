@@ -47,8 +47,8 @@
       "type": "library",
       "name": "onnx-light",
       "bom-ref": "onnx-light",
-      "version": "0.3.0",
-      "purl": "pkg:pypi/onnx-light@0.3.0",
+      "version": "0.3.1",
+      "purl": "pkg:pypi/onnx-light@0.3.1",
       "scope": "required",
       "description": "External Python runtime dependency; not bundled in the wheel"
     }
