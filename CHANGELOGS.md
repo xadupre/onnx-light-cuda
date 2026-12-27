@@ -6,7 +6,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
-- Require onnx-light 0.3.1 and bump the package version to 0.3.1.
+- Bump the package version to 0.3.1; onnx-light stays pinned to 0.3.0.
 
 ## [0.3.0] – 2026-12-25
 
