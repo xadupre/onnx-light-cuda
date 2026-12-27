@@ -20,7 +20,7 @@ elseif(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
   set(_onnx_light_cuda_default_architectures ON)
 endif()
 
-project(onnx_light_cuda VERSION 0.3.0 LANGUAGES CXX CUDA)
+project(onnx_light_cuda VERSION 0.3.1 LANGUAGES CXX CUDA)
 
 # The default targets Ada (8.9) and every later major architecture supported by
 # the toolkit, with PTX for the newest one so future GPUs still run.
