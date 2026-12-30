@@ -1,10 +1,10 @@
 Python API
-==========
+----------
 
 .. automodule:: onnx_light_cuda
 
 Device
-------
+~~~~~~
 
 .. autofunction:: onnx_light_cuda.device_count
 
@@ -22,7 +22,7 @@ Device
     :members:
 
 Registration
-------------
+~~~~~~~~~~~~
 
 .. autoclass:: onnx_light_cuda.RegisteredKernel
     :members:
@@ -42,7 +42,7 @@ Registration
 .. autofunction:: onnx_light_cuda.registered_kernels
 
 Usage recording
----------------
+~~~~~~~~~~~~~~~
 
 .. autofunction:: onnx_light_cuda.set_kernel_usage_recording
 

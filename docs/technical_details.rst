@@ -1,5 +1,5 @@
-Technical details
-=================
+Design
+======
 
 CUDA graph optimization
 -----------------------
