@@ -323,6 +323,9 @@ endif()
 # C++ install
 # ---------------------------------------------------------------------------
 if(ONNX_LIGHT_CUDA_INSTALL)
+  install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" "${CMAKE_CURRENT_SOURCE_DIR}/NOTICE"
+      DESTINATION ".")
+
   install(DIRECTORY ml_cuda_compute/include/
       DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
   install(TARGETS ml_cuda_compute

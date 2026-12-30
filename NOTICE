@@ -1,0 +1,15 @@
+onnx-light-cuda
+
+The project code is licensed under Apache-2.0; see LICENSE. The Python
+bindings include nanobind and robin-map; see LICENSES-NATIVE.txt.
+
+The Linux release wheels link NVIDIA CUDA Toolkit 13.0 libraries:
+the CUDA Runtime (cudart), cuBLAS (including cuBLASLt), and cuLIBOS.
+These NVIDIA components are not licensed under the project's Apache-2.0
+license. Their use and redistribution are subject to the NVIDIA Software
+License Agreement and CUDA Toolkit Supplement:
+
+https://docs.nvidia.com/cuda/archive/13.0.0/eula/index.html
+
+For builds using another CUDA Toolkit version, see the NVIDIA terms that
+accompany that version.
