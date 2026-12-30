@@ -20,6 +20,14 @@
         },
         {
           "type": "library",
+          "name": "robin-map",
+          "bom-ref": "robin-map",
+          "description": "Header-only hash map compiled into nanobind",
+          "externalReferences": [{"type": "vcs", "url": "https://github.com/Tessil/robin-map.git"}],
+          "licenses": [{"license": {"id": "MIT"}}]
+        },
+        {
+          "type": "library",
           "name": "cudart",
           "bom-ref": "cudart",
           "supplier": {"name": "NVIDIA"},
@@ -55,7 +63,8 @@
   ],
   "dependencies": [
     {"ref": "onnx-light-cuda", "dependsOn": ["nanobind", "cudart", "cublas", "onnx-light"]},
-    {"ref": "nanobind", "dependsOn": []},
+    {"ref": "nanobind", "dependsOn": ["robin-map"]},
+    {"ref": "robin-map", "dependsOn": []},
     {"ref": "cudart", "dependsOn": []},
     {"ref": "cublas", "dependsOn": ["culibos"]},
     {"ref": "culibos", "dependsOn": []}

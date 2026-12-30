@@ -40,8 +40,9 @@ class TestWheelSbom(unittest.TestCase):
                 self.assertEqual(component["version"], "1.02.3.4+local")
                 self.assertEqual(component["purl"], "pkg:pypi/example-package@1.02.3.4%2Blocal")
                 bundled = {c["bom-ref"]: c for c in component["components"]}
-                self.assertEqual(bundled.keys(), cuda_libraries | {"nanobind"})
+                self.assertEqual(bundled.keys(), cuda_libraries | {"nanobind", "robin-map"})
                 self.assertEqual(bundled["nanobind"]["purl"], "pkg:pypi/nanobind@3.1.0")
+                self.assertEqual(bundled["robin-map"]["licenses"], [{"license": {"id": "MIT"}}])
                 self.assertEqual(bom["components"][0]["purl"], "pkg:pypi/onnx-light@2.0")
                 self.assertEqual(
                     "cublas" in bom["dependencies"][0]["dependsOn"], system == "Linux"
