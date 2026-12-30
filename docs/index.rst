@@ -22,8 +22,9 @@ remain on the host when enabled on the context.
 The kernels can be registered with onnx-light or used directly from C++ through
 the standalone ``ml_cuda_compute`` library. See :doc:`getting_started` to build
 the package and run your first model, :doc:`technical_details` for CUDA design
-choices, :doc:`api/index` for the public interfaces, and :doc:`examples` for
-runnable examples.
+choices, :doc:`byop` for the operator catalogue, :doc:`api/index` for the
+public interfaces, :doc:`examples` for runnable examples, and
+:doc:`next_steps/index` for upcoming work.
 
 Unless stated otherwise, run shell commands from the repository root.
 
@@ -67,6 +68,8 @@ The native integration is built with ``-DONNX_LIGHT_CUDA_WITH_ONNX_LIGHT=ON``.
 
    getting_started
    technical_details
+   byop
    api/index
    examples
+   next_steps/index
    changelog
