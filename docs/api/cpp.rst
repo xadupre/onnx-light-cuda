@@ -1,8 +1,8 @@
 C++ API
-=======
+-------
 
 onnx_light_cuda
----------------
+~~~~~~~~~~~~~~~
 
 Kernels and registration helpers built on top of onnx-light.
 
@@ -18,7 +18,7 @@ Kernels and registration helpers built on top of onnx-light.
     :sections: func
 
 ml_cuda_compute
----------------
+~~~~~~~~~~~~~~~
 
 Standalone CUDA library, independent from onnx-light.
 

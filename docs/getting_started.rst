@@ -1,8 +1,11 @@
-Getting started
+Getting Started
 ===============
 
-Requirements
+Installation
 ------------
+
+Requirements
+~~~~~~~~~~~~
 
 * a CUDA toolkit (``nvcc``), 12.x or 13.x,
 * `onnx-light 0.3.0 <https://github.com/xadupre/onnx-light/releases/tag/0.3.0>`_, installed or built
@@ -13,7 +16,7 @@ A GPU is only required to execute the kernels: everything builds without one
 and the tests that need a device skip themselves.
 
 Build in place
---------------
+~~~~~~~~~~~~~~
 
 .. code-block:: bash
 
@@ -35,15 +38,18 @@ the GPU. Set ``-DONNX_LIGHT_CUDA_FATBIN_COMPRESSION=none`` (or ``speed``,
 ``balance``, ``default``) to change it.
 
 With pixi
----------
+~~~~~~~~~
 
 .. code-block:: bash
 
     pixi run build
     pixi run test
 
-Run a model
+Quick Start
 -----------
+
+Run a model
+~~~~~~~~~~~
 
 .. code-block:: python
 
@@ -63,7 +69,7 @@ Run a model
     print(olc.to_host(context.get("y")))  # [1. 2. 3.]
 
 C++ only
---------
+~~~~~~~~
 
 ``ml_cuda_compute`` is a standalone static library exposing the CUDA kernels
 without any dependency on onnx-light:

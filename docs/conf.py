@@ -3,7 +3,11 @@
 import os
 import subprocess
 
-from onnx_light_cuda import __version__
+from docutils import nodes
+from docutils.statemachine import StringList
+from sphinx.util.docutils import SphinxDirective
+
+from onnx_light_cuda import __version__, registered_kernels
 
 project = "onnx-light-cuda"
 author = "xadupre"
@@ -38,8 +42,43 @@ def _run_doxygen(app):
     subprocess.run(["doxygen", "Doxyfile"], cwd=_docs_dir, check=True)
 
 
+class KernelInventory(SphinxDirective):
+    def run(self):
+        self.env.note_reread()
+        lines = [
+            ".. list-table::",
+            "   :header-rows: 1",
+            "",
+            "   * - Domain",
+            "     - Operator",
+            "     - CUDA kernel",
+            "     - Element types",
+            "     - First opset",
+            "     - Last opset",
+        ]
+        for kernel in registered_kernels():
+            types = ", ".join(f"``{name}``" for name in kernel.types)
+            first = kernel.since_version if kernel.since_version is not None else "Unbounded"
+            last = kernel.until_version if kernel.until_version is not None else "Unbounded"
+            lines.extend(
+                [
+                    f"   * - ``{kernel.domain}``",
+                    f"     - ``{kernel.op_type}``",
+                    f"     - ``{kernel.kernel_name}``",
+                    f"     - {types or 'Not specified'}",
+                    f"     - {first}",
+                    f"     - {last}",
+                ]
+            )
+        table = nodes.Element()
+        source, _ = self.get_source_info()
+        self.state.nested_parse(StringList(lines, source=source), self.content_offset, table)
+        return table.children
+
+
 def setup(app):
     app.connect("builder-inited", _run_doxygen)
+    app.add_directive("cuda-kernel-inventory", KernelInventory)
 
 
 html_theme = "pydata_sphinx_theme"
