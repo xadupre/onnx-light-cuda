@@ -48,7 +48,7 @@ jobs:
           # The compiler runs in a container, so host-side statistics are empty.
           disable_annotations: true
       - name: Build wheels
-        uses: pypa/cibuildwheel@v4.3.5
+        uses: pypa/cibuildwheel@v4.4.0
         env:
           CIBW_BUILD: "cp312-* cp313-* cp314-*"
           CIBW_SKIP: "*-musllinux_*"
